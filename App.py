@@ -1,0 +1,239 @@
+import io
+import pandas as pd
+import streamlit as st
+import matplotlib.pyplot as plt
+
+from motor_reactor import resolver_reactor_core, construir_balance_masa_extremos
+
+
+st.set_page_config(
+    page_title=" 🔥 Modelo Horno Reactor de Pirólisis de Etano",
+    page_icon="🔥",
+    layout="wide"
+)
+
+
+# -----------------------------------------------------------------------------
+# UTILIDADES
+# -----------------------------------------------------------------------------
+def exportar_excel_bytes(df, balance_df, entradas_usuario):
+    buffer = io.BytesIO()
+
+    resumen_entradas = pd.DataFrame({
+        "Variable": list(entradas_usuario.keys()),
+        "Valor": list(entradas_usuario.values())
+    })
+
+    export_cols = [
+        "z_m", "z_ft",
+        "FC2H6", "FC2H4", "FH2", "FC3H8", "FCH4", "FC3H6", "FC2H2", "FC4H6", "FC", "FH2O",
+        "Etano_lb_h", "Etileno_lb_h", "Hidrogeno_lb_h", "Propano_lb_h", "Metano_lb_h",
+        "Propileno_lb_h", "Acetileno_lb_h", "Butadieno_lb_h", "Coque_lb_h", "Agua_lb_h",
+        "Etano_vv_pct", "Etileno_vv_pct", "Hidrogeno_vv_pct", "Propano_vv_pct",
+        "Metano_vv_pct", "Propileno_vv_pct", "Acetileno_vv_pct", "Butadieno_vv_pct", "Coque_vv_pct", "Agua_vv_pct",
+        "Coke_mm", "Coke_g_s", "Coke_g_m2_h", "Reduccion_diam_pct",
+        "T_K", "Tp_K", "T_F", "Tp_F", "P_Pa", "P_psi", "Conversion_etano_pct"
+    ]
+
+    df_out = df[export_cols].copy()
+
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df_out.to_excel(writer, sheet_name="Perfil_Reactor", index=False)
+        balance_df.to_excel(writer, sheet_name="Balance_Extremos", index=False)
+        resumen_entradas.to_excel(writer, sheet_name="Entradas_Usuario", index=False)
+
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def fig_etano_etileno(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(df["z_ft"], df["Etano_lb_h"], label="Etano [lb/h]")
+    ax.plot(df["z_ft"], df["Etileno_lb_h"], label="Etileno [lb/h]")
+    ax.set_title("Etano y Etileno", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [ft]")
+    ax.set_ylabel("Flujo másico [lb/h]")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+def fig_h2_propano(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(df["z_ft"], df["Hidrogeno_lb_h"], label="H₂ [lb/h]")
+    ax.plot(df["z_ft"], df["Propano_lb_h"], label="Propano [lb/h]")
+    ax.set_title("Hidrógeno y Propano", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [ft]")
+    ax.set_ylabel("Flujo másico [lb/h]")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+def fig_temperaturas(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(df["z_ft"], df["T_F"], label="Temperatura proceso [°F]")
+    ax.plot(df["z_ft"], df["Tp_F"], label="Temperatura piel [°F]")
+    ax.set_title("Temperaturas", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [ft]")
+    ax.set_ylabel("°F")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+def fig_presion(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(df["z_ft"], df["P_psi"], label="Presión [psi]")
+    ax.set_title("Perfil de presión", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [ft]")
+    ax.set_ylabel("psi")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+def fig_coque(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(df["z_ft"], df["Coke_mm"], label="Espesor coque [mm]")
+    ax.set_title("Espesor de coque", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [ft]")
+    ax.set_ylabel("mm")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+def fig_conversion(df):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(100.0 * df["z_m"] / df["z_m"].iloc[-1], df["Conversion_etano_pct"], label="Conversión de etano [%]")
+    ax.set_title("Conversión del etano", fontweight="bold")
+    ax.set_xlabel("Longitud del reactor [%]")
+    ax.set_ylabel("%")
+    ax.grid(True, alpha=0.25)
+    ax.legend()
+    return fig
+
+
+# -----------------------------------------------------------------------------
+# INTERFAZ
+# -----------------------------------------------------------------------------
+st.title("🔥 Modelo Operativo de Pirólisis de Etano")
+st.caption("Herramienta de simulación para evaluación rápida de condiciones operativas.")
+
+with st.sidebar:
+    st.header("Entradas del modelo")
+
+    Tin_F = st.number_input(
+        "Temperatura de entrada [°F]",
+        min_value=500.0,
+        max_value=2000.0,
+        value=890.33,
+        step=1.0,
+        format="%.2f"
+    )
+
+    Pin_psi = st.number_input(
+        "Presión de entrada [psi]",
+        min_value=1.0,
+        max_value=200.0,
+        value=43.563,
+        step=0.1,
+        format="%.3f"
+    )
+
+    FeH_lb_h = st.number_input(
+        "Flujo másico de carga [lb/h]",
+        min_value=1.0,
+        max_value=1000000.0,
+        value=3174.66,
+        step=10.0,
+        format="%.2f"
+    )
+
+    FeV_lb_h = st.number_input(
+        "Flujo másico de vapor [lb/h]",
+        min_value=0.0,
+        max_value=1000000.0,
+        value=952.40,
+        step=10.0,
+        format="%.2f"
+    )
+
+    dias_operacion = st.number_input(
+        "Días de operación [días]",
+        min_value=0.0,
+        max_value=365.0,
+        value=0.0,
+        step=1.0,
+        format="%.4f"
+    )
+
+    qz_BTU_h_ft2 = st.number_input(
+        "Flujo de calor qz [BTU/h-ft²]",
+        min_value=0.0,
+        max_value=500000.0,
+        value=24282.57,
+        step=100.0,
+        format="%.2f"
+    )
+
+    correr = st.button("▶ Ejecutar modelo", use_container_width=True)
+
+if correr:
+    entradas_usuario = {
+        "Tin_F": Tin_F,
+        "Pin_psi": Pin_psi,
+        "FeH_lb_h": FeH_lb_h,
+        "FeV_lb_h": FeV_lb_h,
+        "dias_operacion": dias_operacion,
+        "qz_BTU_h_ft2": qz_BTU_h_ft2,
+    }
+
+    try:
+        with st.spinner("Corriendo modelo..."):
+            df, e, c = resolver_reactor_core(entradas_usuario)
+            balance_df = construir_balance_masa_extremos(df)
+            excel_bytes = exportar_excel_bytes(df, balance_df, entradas_usuario)
+
+        st.success("Modelo ejecutado correctamente.")
+
+        st.subheader("Resumen final")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Conversión final etano [%]", f"{df['Conversion_etano_pct'].iloc[-1]:.2f}")
+        c2.metric("Temperatura final proceso [°F]", f"{df['T_F'].iloc[-1]:.2f}")
+        c3.metric("Temperatura final piel [°F]", f"{df['Tp_F'].iloc[-1]:.2f}")
+
+        c4, c5, c6 = st.columns(3)
+        c4.metric("Presión final [psi]", f"{df['P_psi'].iloc[-1]:.2f}")
+        c5.metric("H₂ final [lb/h]", f"{df['Hidrogeno_lb_h'].iloc[-1]:.2f}")
+        c6.metric("Etileno final [lb/h]", f"{df['Etileno_lb_h'].iloc[-1]:.2f}")
+
+        st.subheader("Balance de masa en extremos")
+        st.dataframe(balance_df, use_container_width=True)
+
+        st.download_button(
+            label="⬇ Descargar resultados en Excel",
+            data=excel_bytes,
+            file_name="Informe_Pirolisis_Etano.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True
+        )
+
+        st.subheader("Gráficas")
+        col1, col2 = st.columns(2)
+        with col1:
+            st.pyplot(fig_etano_etileno(df), clear_figure=True)
+            st.pyplot(fig_temperaturas(df), clear_figure=True)
+            st.pyplot(fig_coque(df), clear_figure=True)
+        with col2:
+            st.pyplot(fig_h2_propano(df), clear_figure=True)
+            st.pyplot(fig_presion(df), clear_figure=True)
+            st.pyplot(fig_conversion(df), clear_figure=True)
+
+        
+    except Exception as ex:
+        st.error(f"Ocurrió un error al ejecutar el modelo: {ex}")
+
+else:
+    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo'.")
