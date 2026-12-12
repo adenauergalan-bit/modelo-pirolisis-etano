@@ -150,6 +150,7 @@ def obtener_entradas_usuario():
         "FeV_lb_h": 1788.5,         # vapor/carga = 0.40
         "dias_operacion": 0.0,      # días
         "qz_BTU_h_ft2": 22500.0,    # flux sobre la superficie interna
+        "factor_friccion": 1.0,     # calibración hidráulica (ver MODELO_COQUE.md)
         "composicion_carga": dict(COMPOSICION_CARGA_DEFECTO),  # fracciones másicas
     }
     return entradas
@@ -250,6 +251,9 @@ def condiciones_entrada(c, entradas_usuario):
     e["d"]    = 0.108
     e["de"]   = 0.108 + 0.0156
     e["L"]    = 90.41
+    # Factor de calibración hidráulica: multiplica la fricción (tramos rectos y curvas).
+    # 1.0 = correlación pura. Ajustado con las corridas de planta (ver MODELO_COQUE.md).
+    e["factor_friccion"] = float(entradas_usuario.get("factor_friccion", 1.0) or 1.0)
 
     e["pmH2"]   = 2.00
     e["pmCH4"]  = 16.04
@@ -428,6 +432,7 @@ def estado_local(z, T, P, F, e, c):
     Fr = (0.092 * Re**(-0.2)) / d_eff
     if en_curva(z):
         Fr += c["Fr_curva"]
+    Fr *= e.get("factor_friccion", 1.0)
 
     R = c["R"]
     Cp_molar = (

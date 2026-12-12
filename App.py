@@ -187,6 +187,18 @@ with st.sidebar:
         format="%.2f"
     )
 
+    factor_friccion = st.number_input(
+        "Factor de fricción (calibración hidráulica)",
+        min_value=0.5,
+        max_value=3.0,
+        value=1.0,
+        step=0.05,
+        format="%.2f",
+        help="Multiplica la fricción del serpentín. Ajustado con las corridas reales de la "
+             "tesis: HRT N°1 = 1.70, HRT N°3 = 1.15 (1.00 = correlación sin calibrar). "
+             "No cambia la duración del ciclo, solo la caída de presión.",
+    )
+
     with st.expander("Composición de la carga [% masa]"):
         nombres = {
             "C2H6": "Etano", "C2H4": "Etileno", "H2": "Hidrógeno", "C3H8": "Propano",
@@ -232,6 +244,7 @@ if correr:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
+        "factor_friccion": factor_friccion,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
 
@@ -288,6 +301,7 @@ elif correr_ciclo:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": 0.0,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
+        "factor_friccion": factor_friccion,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
     try:

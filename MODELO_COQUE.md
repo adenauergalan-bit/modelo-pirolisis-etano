@@ -47,9 +47,37 @@ Las condiciones vienen de la Tabla 5 de la tesis y el dato de 90 días es de pla
 
 La piel sube unos 20 K por mm de coque. La tesis da 18 a 41 K/mm, así que el valor cae dentro del rango.
 
+## Validación de la caída de presión con las corridas de planta
+
+Se simularon las 17 hojas "Corrida" del libro de la tesis: HRT N°1 y HRT N°3, entre 3 y 92
+días de operación. Para cada hoja se usaron su carga, vapor, temperatura de entrada,
+composición, COT y presión de salida. El coque se acumuló desde el día 0 hasta el día de la
+corrida, manteniendo esas condiciones. Se excluyeron:
+
+- las dos hojas del día 3, tomadas en el arranque, cuando el HRT N°3 entraba en servicio;
+- la Corrida 5 del HRT N°3, que no tiene presión de entrada.
+
+### Error absoluto medio de la caída de presión [psi]
+
+| | Corridas | MATLAB (tesis) | Python, factor 1.00 | Python calibrado |
+|---|---|---|---|---|
+| HRT N°1 | 8 | 6.2 | 7.0 | 2.8 (factor 1.70) |
+| HRT N°3 | 6 | 4.8 | 3.2 | 2.9 (factor 1.15) |
+
+Resultados:
+
+- **MATLAB:** acierta al final de la corrida (días 81 a 92) porque predice 16 a 36 mm de coque uniforme, es decir, 30 a 67 % del diámetro. Ese espesor no es físico: la piel superaría el límite mucho antes, y la hoja de la Corrida 1 anota que al supervisor le pareció muy alta la capa de coque. En las corridas tempranas (días 5 a 14) el MATLAB subestima la caída de presión en ~6 psi.
+- **Planta:** la relación entre la caída de presión medida y la del tubo limpio casi no cambia entre el día 5 y el día 92. En el HRT N°1 es ~1.5 a los días 9-14 y 1.3-1.65 a los días 81-85. Esto indica que el coque aporta poca caída de presión durante la corrida, lo que concuerda con el modelo de coque fino (+2 a 3 psi en 90 días).
+- **Diferencia entre hornos:** la diferencia sistemática se corrige con un factor de fricción por horno (`factor_friccion`). Es estable en el tiempo, así que probablemente viene de tramos o accesorios que no están en el modelo, o de dónde están las tomas de presión (por ejemplo, venturis de entrada o la línea de transferencia).
+- **Ciclo:** el factor no cambia la duración del ciclo. Con la carga típica da 90.4, 90.5 y 91.0 días con factores 1.00, 1.15 y 1.70.
+- **Criterio de +5 psi:** en planta la caída de presión sube más de 5 psi en los primeros días (por ejemplo, HRT N°1 del día 3 al día 9), y aun así los hornos siguieron hasta ~90 días. Por eso este criterio no parece ser el que termina la corrida real; el que manda es la piel.
+
+Los datos por corrida y los scripts quedan fuera del repositorio, porque son datos de planta.
+
 ## Limitaciones y siguiente paso
 
-- **Calibración:** se basa en un solo dato, ~90 días a 1520 °F. Falta calibrar con los 18 ciclos del HRT N°2 y con registros DCS de piel y ΔP.
+- **Calibración:** la duración del ciclo se basa en un solo dato, ~90 días a 1520 °F. La caída de presión ya está contrastada con 14 corridas, pero falta confirmar con registros DCS de temperatura de piel y fechas de decoking.
+- **Tomas de presión:** confirmar en planta dónde se miden la presión de entrada y la de salida. Eso explicaría el factor 1.70 del HRT N°1.
 - **Piel:** se calcula con el flux promedio. Con un factor de flux pico, el coque permitido baja.
 - **Fuego del horno:** sin acoplar la zona radiante, qz no aumenta a medida que el tubo se ensucia. Eso queda para la siguiente etapa.
 - **Coque inicial:** no se modela la deposición alta de los primeros días (Sundaram y Froment, 1981), ni el efecto del DMDS.
