@@ -7,7 +7,10 @@ from motor_reactor import (
     resolver_reactor_core,
     construir_balance_masa_extremos,
     COMPOSICION_CARGA_DEFECTO,
+    psi_to_Pa,
+    Pa_to_psi,
 )
+from ciclo import simular_ciclo
 
 
 st.set_page_config(
@@ -170,7 +173,9 @@ with st.sidebar:
         max_value=365.0,
         value=0.0,
         step=1.0,
-        format="%.4f"
+        format="%.4f",
+        help="Acumula coque con qz y presión de entrada fijos. Para mantener la "
+             "temperatura de salida como en planta, use 'Ciclo de corrida'.",
     )
 
     qz_BTU_h_ft2 = st.number_input(
@@ -180,6 +185,19 @@ with st.sidebar:
         value=22500.0,
         step=100.0,
         format="%.2f"
+    )
+
+    rugosidad_mm = st.number_input(
+        "Rugosidad de los tubos [mm]",
+        min_value=0.0,
+        max_value=2.0,
+        value=0.0,
+        step=0.01,
+        format="%.3f",
+        help="Fricción con Colebrook. 0 = tubo liso (correlación original). Ajustada con las "
+             "corridas reales de la tesis: HRT N°3 ≈ 0.05 mm (acero nuevo), HRT N°1 ≈ 0.4 mm "
+             "(rango 0.3-0.5, tubos de distintas edades). Desde código se puede dar un valor "
+             "por tubo (lista de 10). No cambia la duración del ciclo, solo la caída de presión.",
     )
 
     with st.expander("Composición de la carga [% masa]"):
@@ -203,6 +221,22 @@ with st.sidebar:
 
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
+    st.header("Ciclo de corrida")
+    st.caption(
+        "Mantiene la temperatura de salida (COT) y la presión de salida, acumula coque "
+        "y detiene la corrida al llegar a 1925 °F de piel o +5 psi en la entrada. "
+        "Usa la carga, vapor, temperatura de entrada y composición de arriba."
+    )
+    COT_F = st.number_input("Temperatura de salida COT [°F]", min_value=1300.0, max_value=1650.0,
+                            value=1520.0, step=5.0, format="%.1f")
+    Pout_psia = st.number_input("Presión de salida [psia]", min_value=15.0, max_value=60.0,
+                                value=22.7, step=0.1, format="%.2f")
+    paso_dias = st.number_input("Paso de tiempo [días]", min_value=1.0, max_value=15.0,
+                                value=3.0, step=1.0, format="%.0f")
+    dias_max = st.number_input("Días máximos a simular", min_value=10.0, max_value=365.0,
+                               value=150.0, step=10.0, format="%.0f")
+    correr_ciclo = st.button("▶ Simular ciclo hasta decoking", use_container_width=True)
+
 if correr:
     entradas_usuario = {
         "Tin_F": Tin_F,
@@ -211,6 +245,7 @@ if correr:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
+        "rugosidad_mm": rugosidad_mm,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
 
@@ -259,5 +294,73 @@ if correr:
     except Exception as ex:
         st.error(f"Ocurrió un error al ejecutar el modelo: {ex}")
 
+elif correr_ciclo:
+    entradas_ciclo = {
+        "Tin_F": Tin_F,
+        "Pin_psi": Pin_psi,
+        "FeH_lb_h": FeH_lb_h,
+        "FeV_lb_h": FeV_lb_h,
+        "dias_operacion": 0.0,
+        "qz_BTU_h_ft2": qz_BTU_h_ft2,
+        "rugosidad_mm": rugosidad_mm,
+        "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
+    }
+    try:
+        with st.spinner("Simulando el ciclo de corrida (puede tardar 1-3 minutos)..."):
+            tabla, resumen = simular_ciclo(
+                entradas_ciclo,
+                COT_F=COT_F,
+                Pout_Pa=psi_to_Pa(Pout_psia),
+                paso_dias=paso_dias,
+                dias_max=dias_max,
+            )
+
+        st.subheader("Resultado del ciclo")
+        c1, c2, c3 = st.columns(3)
+        dia_fin = resumen["dia_fin_corrida"]
+        c1.metric("Fin de corrida [días]", f"{dia_fin:.0f}" if dia_fin is not None else f"> {dias_max:.0f}")
+        c2.metric("Criterio", resumen["criterio"])
+        c3.metric("Presión de entrada inicial [psia]", f"{Pa_to_psi(resumen['Pin_inicio_Pa']):.1f}")
+
+        c4, c5, c6 = st.columns(3)
+        c4.metric("Conversión inicio → fin [%]",
+                  f"{tabla['Conversion_pct'].iloc[0]:.1f} → {tabla['Conversion_pct'].iloc[-1]:.1f}")
+        c5.metric("Etileno inicio → fin [lb/h]",
+                  f"{tabla['Etileno_lb_h'].iloc[0]:.0f} → {tabla['Etileno_lb_h'].iloc[-1]:.0f}")
+        c6.metric("Coque máximo al final [mm]", f"{tabla['Espesor_max_mm'].iloc[-1]:.1f}")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            fig, ax = plt.subplots(figsize=(8, 5))
+            ax.plot(tabla["Dia"], tabla["Tpiel_max_K"] * 9 / 5 - 459.67, marker="o", label="Piel máxima")
+            ax.axhline(1925.0, linestyle="--", color="gray", label="Límite 1925 °F")
+            ax.set_title("Temperatura de piel máxima", fontweight="bold")
+            ax.set_xlabel("Días de corrida")
+            ax.set_ylabel("°F")
+            ax.grid(True, alpha=0.25)
+            ax.legend()
+            st.pyplot(fig, clear_figure=True)
+        with col2:
+            fig, ax = plt.subplots(figsize=(8, 5))
+            ax.plot(tabla["Dia"], tabla["Delta_Pin_psi"], marker="o", label="Aumento de presión de entrada")
+            ax.axhline(5.0, linestyle="--", color="gray", label="Límite +5 psi")
+            ax.set_title("Aumento de la presión de entrada", fontweight="bold")
+            ax.set_xlabel("Días de corrida")
+            ax.set_ylabel("psi")
+            ax.grid(True, alpha=0.25)
+            ax.legend()
+            st.pyplot(fig, clear_figure=True)
+
+        st.dataframe(tabla, use_container_width=True)
+        st.download_button(
+            label="⬇ Descargar tabla del ciclo (CSV)",
+            data=tabla.to_csv(index=False).encode("utf-8"),
+            file_name="Ciclo_corrida.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    except Exception as ex:
+        st.error(f"Ocurrió un error al simular el ciclo: {ex}")
+
 else:
-    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo'.")
+    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo' o 'Simular ciclo hasta decoking'.")

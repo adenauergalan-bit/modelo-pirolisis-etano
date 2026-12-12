@@ -112,6 +112,40 @@ LONGITUD_CURVA = 0.803
 def en_curva(z):
     return any(a < z < b for a, b in CURVAS_Z)
 
+N_TUBOS = len(CURVAS_Z) + 1   # tramos rectos del serpentín (10)
+
+def indice_tubo(z):
+    """Tramo recto (0..N_TUBOS-1) al que pertenece z; una curva cuenta con el tubo anterior."""
+    return sum(1 for a, b in CURVAS_Z if z >= b)
+
+def rugosidad_local_m(z, e):
+    """Rugosidad absoluta [m] en z: un valor para todo el serpentín o uno por tubo."""
+    r = e.get("rugosidad_m", 0.0)
+    if np.ndim(r) == 0:
+        return float(r)
+    return float(r[min(indice_tubo(z), len(r) - 1)])
+
+def factor_darcy(Re, rug_rel):
+    """
+    Factor de fricción de Darcy. Tubo liso (rug_rel = 0): correlación original del modelo,
+    f = 0.184 Re^-0.2. Tubo rugoso: Colebrook-White, resuelta por iteración de punto fijo.
+    """
+    if rug_rel <= 0.0:
+        return 0.184 * Re**(-0.2)
+    x = 1.0 / math.sqrt(0.184 * Re**(-0.2))
+    for _ in range(8):
+        x = -2.0 * math.log10(rug_rel / 3.7 + 2.51 * x / Re)
+    return 1.0 / x**2
+
+# Cinética de coque (ver condiciones_constantes)
+A_COQUE = 6.6e6        # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
+EA_COQUE = 2.24e5      # J/mol
+N_COQUE = 1.34
+
+# Criterios de fin de corrida del HRT (tesis, cap. 3)
+T_PIEL_MAX_K = 1324.0          # 1925 °F
+DELTA_PIN_MAX_PA = 5.0 * 6894.757293168361   # +5 psi en la presión de entrada
+
 # Composición másica de la carga por defecto: data sheet del HRT N°2 (diseño, 60 % conv.)
 COMPOSICION_CARGA_DEFECTO = {
     "C2H6": 0.97164, "C2H4": 0.00364, "H2": 0.0, "C3H8": 0.01598,
@@ -141,6 +175,7 @@ def obtener_entradas_usuario():
         "FeV_lb_h": 1788.5,         # vapor/carga = 0.40
         "dias_operacion": 0.0,      # días
         "qz_BTU_h_ft2": 22500.0,    # flux sobre la superficie interna
+        "rugosidad_mm": 0.0,        # 0 = liso; número o lista por tubo (ver MODELO_COQUE.md)
         "composicion_carga": dict(COMPOSICION_CARGA_DEFECTO),  # fracciones másicas
     }
     return entradas
@@ -193,7 +228,13 @@ def condiciones_constantes(Tin, qz_w_m2):
     # qz: flux de calor sobre la superficie INTERNA del tubo [W/m2]
     c["qz"] = qz_w_m2
     c["Fr_curva"] = XI_CURVA / LONGITUD_CURVA
-    c["DensiC"] = 1600.0
+    c["DensiC"] = 1600.0          # densidad del coque [kg/m3] (tesis)
+    # Cinética de coque (pared): rc [kg/m2.h] = A * exp(-Ea/(R*Ts)) * C_C2H4^n
+    # Precursor etileno, Ea y n de Yancheshmeh y Haghighi (2013); A calibrado para que
+    # una corrida típica del HRT N°2 llegue a fin de corrida en ~90 días (ver ciclo.py).
+    c["A_coque"] = A_COQUE
+    c["Ea_coque"] = EA_COQUE
+    c["n_coque"] = N_COQUE
     c["bolt"] = 5.67e-8
     c["lant"] = 29.6
 
@@ -235,6 +276,17 @@ def condiciones_entrada(c, entradas_usuario):
     e["d"]    = 0.108
     e["de"]   = 0.108 + 0.0156
     e["L"]    = 90.41
+    # Rugosidad absoluta de los tubos [mm]: un número para todo el serpentín o una lista
+    # con un valor por tubo recto (N_TUBOS). 0 = tubo liso (correlación original).
+    # Ajustada por horno con las corridas de planta (ver MODELO_COQUE.md).
+    rug = entradas_usuario.get("rugosidad_mm", 0.0) or 0.0
+    if np.ndim(rug) == 0:
+        e["rugosidad_m"] = float(rug) / 1000.0
+    else:
+        rug = [float(x) / 1000.0 for x in rug]
+        if len(rug) != N_TUBOS:
+            raise ValueError(f"La rugosidad por tubo debe tener {N_TUBOS} valores.")
+        e["rugosidad_m"] = np.array(rug)
 
     e["pmH2"]   = 2.00
     e["pmCH4"]  = 16.04
@@ -374,30 +426,76 @@ def fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC
     return np.array([FH2, FCH4, FC2H2, FC2H4, FC2H6, FC3H6, FC3H8, FH2O, FC4H6], dtype=float)
 
 
-def diametro_efectivo(FC, e, c):
-    """
-    Diámetro interno libre de coque [m] = d - 2*espesor.
-    espesor [mm] = 24*3600*12*FC*dias/(pi*L*d*rho_coque), como en el MATLAB (Anexo F).
-    La versión anterior usaba (1 - 2e-3*espesor_mm)*d, que subestima ~9 veces el estrechamiento.
-    """
-    espesor_mm = 24.0 * 3600.0 * 12.0 * FC * e["dt"] / (math.pi * e["L"] * e["d"] * c["DensiC"])
-    return max(e["d"] - 2e-3 * espesor_mm, 1e-3), espesor_mm
+def espesor_coque(z, e):
+    """Espesor local de coque [m] a partir del perfil e["perfil_espesor"] = (z_m, espesor_m)."""
+    perfil = e.get("perfil_espesor")
+    if perfil is None:
+        return 0.0
+    return float(np.interp(z, perfil[0], perfil[1]))
 
 
-def temperatura_pared(T, qz, d_eff, Re, Pr, mum, lamb_mix, e, c):
+def estado_local(z, T, P, F, e, c):
     """
-    Temperatura de piel externa [K] (solo salida informativa; no entra al balance de energía).
-    hg usa la conductividad del gas (antes usaba la del tubo).
+    Propiedades y transferencia de calor locales en la posición z.
+    F = flujos molares [C2H6, C2H4, H2, C3H8, CH4, C3H6, C2H2, C4H6, C, H2O] (mol/s).
+
+    - Diámetro libre: d - 2*espesor(z), con el espesor local acumulado en el ciclo.
+    - Calor por unidad de longitud: Q' = qz*pi*d (d del tubo limpio): lo fija el fuego
+      del horno, no el coque.
+    - Ts: temperatura de la superficie del coque (gobierna la deposición).
+    - Tpiel: temperatura de piel externa del tubo metálico.
+    - rc: velocidad de deposición de coque [kg/m2.h].
     """
+    FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FC, FH2O = F
+    FT = max(sum(F), 1e-20)
+    PM = (
+        FC2H6*30.07 + FC2H4*28.05 + FH2*2.0 + FC3H8*44.1 + FCH4*16.04 +
+        FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*PM_H2O
+    ) / (1000.0 * FT)
+    dens_gas = P * PM / (c["R"] * T)
+
+    espesor = espesor_coque(z, e)
+    d_eff = max(e["d"] - 2.0 * espesor, 1e-3)
+    vel_gas = (4.0 * FT * PM) / (math.pi * d_eff**2 * dens_gas)
+
+    xj = fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O)
+    mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
+    Re = d_eff * dens_gas * vel_gas / mum
+
+    # Fr = f_Darcy / (2 d). Con rugosidad 0 es la correlación original 0.092 Re^-0.2 / d.
+    Fr = factor_darcy(Re, rugosidad_local_m(z, e) / d_eff) / (2.0 * d_eff)
+    if en_curva(z):
+        Fr += c["Fr_curva"]
+
+    R = c["R"]
+    Cp_molar = (
+        FC2H6 * R * (1.131 + 19.225e-3 * T - 5.561e-6 * T**2) +
+        FC2H4 * R * (1.424 + 14.394e-3 * T - 4.392e-6 * T**2) +
+        FH2   * R * (3.249 + 0.422e-3 * T + 0.083e5 * T**(-2)) +
+        FC3H8 * R * (1.213 + 28.785e-3 * T - 8.824e-6 * T**2) +
+        FCH4  * R * (1.702 + 9.081e-3 * T - 2.164e-6 * T**2) +
+        FC3H6 * R * (1.637 + 22.706e-3 * T - 6.915e-6 * T**2) +
+        FC2H2 * R * (6.132 + 1.952e-3 * T - 1.299e5 * T**(-2)) +
+        FC4H6 * R * (2.734 + 26.786e-3 * T - 8.882e-6 * T**2) +
+        FH2O  * R * (3.47 + 1.450e-3 * T + 0.121e5 * T**(-2)) +
+        FC    * R * (1.771 + 0.771e-3 * T - 0.867e5 * T**(-2))
+    ) / FT
+    Pr = (Cp_molar / PM) * mum / lamb_mix
     Nu = 0.023 * Re**0.8 * Pr**(1.0 / 3.0) * (e["muC2H6"] / mum)**0.14
     hg = Nu * lamb_mix / d_eff
-    lanc = (0.973 + 0.00634 * (T - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
-    L = e["L"]
-    R1 = 1.0 / (hg * math.pi * d_eff * L)
-    R2 = math.log(e["d"] / d_eff) / (2.0 * math.pi * lanc * L)
-    R3 = math.log(e["de"] / e["d"]) / (2.0 * math.pi * c["lant"] * L)
-    # Calor por unidad de longitud = qz * pi * d_eff (flux sobre la superficie interna)
-    return T + qz * math.pi * d_eff * L * (R1 + R2 + R3)
+
+    Q_lin = c["qz"] * math.pi * e["d"]                     # W/m
+    Ts = T + Q_lin / (hg * math.pi * d_eff)
+    lanc = (0.973 + 0.00634 * (Ts - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
+    T_metal_int = Ts + Q_lin * math.log(e["d"] / d_eff) / (2.0 * math.pi * lanc)
+    Tpiel = T_metal_int + Q_lin * math.log(e["de"] / e["d"]) / (2.0 * math.pi * c["lant"])
+
+    C_C2H4 = (FC2H4 / FT) * P / (R * T)                    # mol/m3
+    rc = c["A_coque"] * math.exp(-c["Ea_coque"] / (R * Ts)) * max(C_C2H4, 0.0)**c["n_coque"]
+
+    return dict(PM=PM, dens_gas=dens_gas, espesor=espesor, d_eff=d_eff, vel_gas=vel_gas,
+                mum=mum, lamb_mix=lamb_mix, Re=Re, Fr=Fr, hg=hg, Q_lin=Q_lin,
+                Ts=Ts, Tpiel=Tpiel, rc=rc)
 
 # -----------------------------------------------------------------------------
 # SISTEMA DE ECUACIONES (CORE PROTEGIDO)
@@ -426,7 +524,6 @@ def sistem_pirop(z, y, c, e):
     k6 = c["ko6"] * math.exp(-c["Ea6"] / (c["R"] * T))
     k7 = c["ko7"] * math.exp(-c["Ea7"] / (c["R"] * T))
     k8 = c["ko8"] * math.exp(-c["Ea8"] / (c["R"] * T))
-    k9 = c["ko9"] * math.exp(-c["Ea9"] / (c["R"] * T))
 
     KK1 = 8.9e-3 / math.exp((-136330.0 / 8.314) * ((1.0 / 1048.0) - (1.0 / T)))
     KK5 = 9.85e-3 / math.exp((-133450.0 / 8.314) * ((1.0 / 1048.0) - (1.0 / T)))
@@ -442,18 +539,6 @@ def sistem_pirop(z, y, c, e):
     r6 = k6 * ((FC2H2 * FC2H4 / FT**2) * (Ctot**2))
     r7 = k7 * ((FC2H6 / FT) * Ctot)
     r8 = k8 * ((FC2H6 * FC2H4 / FT**2) * (Ctot**2))
-
-    F0_eth = e["XC2H6"] * e["FeH"] / 30.07
-    suma_1_9 = max(np.sum(y[0:9]), 1e-20)
-    r9 = k9 * (
-        (
-            (1.0 - ((F0_eth - FC2H6) / F0_eth)) * P
-        ) / (
-            c["R"] * T * (
-                1.0 + ((e["FeV"] / PM_H2O) / suma_1_9) + ((F0_eth - FC2H6) / F0_eth)
-            )
-        )
-    )
 
     CpC2H6 = c["R"] * (1.131 + 19.225e-3 * T - 5.561e-6 * T**2)
     CpC2H4 = c["R"] * (1.424 + 14.394e-3 * T - 4.392e-6 * T**2)
@@ -515,28 +600,10 @@ def sistem_pirop(z, y, c, e):
     dH8 = dH08 + dIcpdt8
     dH9 = dH09 + dIcpdt9
 
-    suma_rdH = r1*dH1 + r2*dH2 + r3*dH3 + r4*dH4 + r5*dH5 + r6*dH6 + r7*dH7 + r8*dH8 + r9*dH9
+    suma_rdH = r1*dH1 + r2*dH2 + r3*dH3 + r4*dH4 + r5*dH5 + r6*dH6 + r7*dH7 + r8*dH8
 
-    PM = (
-        FC2H6*30.07 + FC2H4*28.05 + FH2*2.0 + FC3H8*44.1 + FCH4*16.04 +
-        FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*PM_H2O
-    ) / (1000.0 * FT)
-
-    dens_gas = P * PM / (c["R"] * T)
-
-    d_eff, _ = diametro_efectivo(FC, e, c)
-
-    vel_gas = (4.0 * FT * PM) / (math.pi * (d_eff**2) * dens_gas)
-
-    xj = fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O)
-    mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
-
-    Re = d_eff * dens_gas * vel_gas / mum
-
-    # Fricción: Fanning en tramos rectos + término de curvas (Nekrasov) en las U.
-    Fr = (0.092 * Re**(-0.2)) / d_eff
-    if en_curva(z):
-        Fr += c["Fr_curva"]
+    loc = estado_local(z, T, P, [FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FC, FH2O], e, c)
+    PM, dens_gas, d_eff, vel_gas, Fr = loc["PM"], loc["dens_gas"], loc["d_eff"], loc["vel_gas"], loc["Fr"]
 
     A = math.pi * d_eff**2 / 4.0
 
@@ -548,13 +615,13 @@ def sistem_pirop(z, y, c, e):
     dydz[5] = A * (r3 - r5 + r8)
     dydz[6] = A * (r5 - r6)
     dydz[7] = A * r6
-    dydz[8] = math.pi * d_eff * r9 / 12.0
+    # Coque depositado acumulado [mol C/s] (rc en kg/m2.h -> mol/m2.s)
+    dydz[8] = math.pi * d_eff * loc["rc"] / (3600.0 * 0.012)
     dydz[9] = 0.0
 
-    # Balance de energía: calor por unidad de longitud = qz * pi * d (flux sobre la
-    # superficie interna, igual que el MATLAB de la tesis). La versión anterior usaba
-    # Q = qz*d/de, que aplicaba 13 % menos calor.
-    dydz[10] = (c["qz"] * math.pi * d_eff + A * (-suma_rdH)) / suma_FTCp
+    # Balance de energía: calor por unidad de longitud Q' = qz * pi * d (qz = flux
+    # referido a la superficie interna del tubo limpio).
+    dydz[10] = (loc["Q_lin"] + A * (-suma_rdH)) / suma_FTCp
 
     # Cantidad de movimiento (Froment-Bischoff). sum_dydz se calcula DESPUÉS de los
     # balances de masa; antes valía 0 y se perdía el término d(1/M)/dz.
@@ -569,46 +636,97 @@ def sistem_pirop(z, y, c, e):
 # -----------------------------------------------------------------------------
 # SIMULACIÓN
 # -----------------------------------------------------------------------------
-def resolver_reactor_core(entradas_usuario):
-    qz_w_m2 = qz_btu_h_ft2_to_w_m2(entradas_usuario["qz_BTU_h_ft2"])
-    Tin = F_to_K(entradas_usuario["Tin_F"])
+class ColapsoPresion(RuntimeError):
+    """La presión cae por debajo de 0.3 bar dentro del serpentín."""
 
+
+def preparar_modelo(entradas_usuario, qz_w_m2=None, Pin_Pa=None, perfil_espesor=None):
+    """Arma constantes (c), entradas (e) y estado inicial (y0)."""
+    if qz_w_m2 is None:
+        qz_w_m2 = qz_btu_h_ft2_to_w_m2(entradas_usuario["qz_BTU_h_ft2"])
+    Tin = F_to_K(entradas_usuario["Tin_F"])
     c = condiciones_constantes(Tin, qz_w_m2)
     e = condiciones_entrada(c, entradas_usuario)
+    if Pin_Pa is not None:
+        e["Pin"] = Pin_Pa
+    e["perfil_espesor"] = perfil_espesor
     y0 = condiciones_estadoinicial(e)
+    return c, e, y0
 
+
+def integrar(c, e, y0, n_puntos=500, rtol=1e-6):
+    """Integra el serpentín. Lanza ColapsoPresion si la presión cae por debajo de 0.3 bar."""
     zf = e["L"]
-    z_eval = np.linspace(0.0, zf, 500)
 
-    # Evento: la presión cae por debajo de 0.3 bar (bloqueo hidráulico)
     def colapso_presion(z, y):
         return y[11] - 3.0e4
     colapso_presion.terminal = True
 
-    print("Iniciando integración...")
     sol = solve_ivp(
         fun=lambda z, y: sistem_pirop(z, y, c, e),
         t_span=(0.0, zf),
         y0=y0,
         method="BDF",
-        t_eval=z_eval,
-        rtol=1e-6,
+        t_eval=np.linspace(0.0, zf, n_puntos),
+        rtol=rtol,
         atol=1e-9,
         max_step=0.5,
         events=colapso_presion,
     )
-
     z_fin = sol.t[-1] if sol.t.size else 0.0
-    if sol.status == 1 or (not sol.success and z_fin < zf):
+    if sol.status == 1 or (not sol.success and z_fin < zf - 1e-6):
         z_alcanzado = sol.t_events[0][0] if sol.t_events and len(sol.t_events[0]) else z_fin
-        raise RuntimeError(
+        raise ColapsoPresion(
             f"La presión colapsa a z = {z_alcanzado:.1f} m de {zf:.1f} m (bloqueo hidráulico). "
-            "Revise la presión de entrada, el flujo o los días de operación: con muchos días, "
-            "el modelo de coque (tasa constante, espesor promedio) estrecha demasiado el tubo."
+            "Revise la presión de entrada, el flujo o el coque acumulado."
         )
     if not sol.success:
         raise RuntimeError(f"Falló la integración: {sol.message}")
+    return sol
 
+
+def tasa_coque_perfil(z, y, e, c):
+    """Velocidad local de deposición de coque rc(z) [kg/m2.h] para una solución dada."""
+    rc = np.empty(len(z))
+    for i, zi in enumerate(z):
+        F = np.maximum(y[0:10, i], 0.0)
+        F[9] = max(F[9], 1e-20)
+        rc[i] = estado_local(zi, y[10, i], y[11, i], F, e, c)["rc"]
+    return rc
+
+
+def avanzar_espesor(perfil, z, rc, dias, c):
+    """Suma al perfil de espesor [m] lo depositado en 'dias' días con la tasa rc(z) [kg/m2.h]."""
+    if perfil is None:
+        perfil = (z, np.zeros_like(z))
+    esp = np.interp(z, perfil[0], perfil[1]) + rc * 24.0 * dias / c["DensiC"]
+    return (np.asarray(z, dtype=float), esp)
+
+
+def resolver_reactor_core(entradas_usuario, perfil_espesor=None):
+    """
+    Resuelve el serpentín con las entradas del usuario (qz y presión de entrada fijos).
+
+    Si dias_operacion > 0 y no se da un perfil de coque, el coque se acumula por pasos
+    de hasta 2 días con qz y presión de entrada constantes. Para simular un ciclo
+    controlando la temperatura de salida, use ciclo.simular_ciclo().
+    """
+    c, e, y0 = preparar_modelo(entradas_usuario, perfil_espesor=perfil_espesor)
+    dias = float(entradas_usuario.get("dias_operacion", 0.0) or 0.0)
+
+    print("Iniciando integración...")
+    if perfil_espesor is None and dias > 0:
+        n_pasos = max(1, int(math.ceil(dias / 2.0)))
+        paso = dias / n_pasos
+        perfil = None
+        for _ in range(n_pasos):
+            e["perfil_espesor"] = perfil
+            sol = integrar(c, e, y0, n_puntos=200, rtol=1e-5)
+            rc = tasa_coque_perfil(sol.t, sol.y, e, c)
+            perfil = avanzar_espesor(perfil, sol.t, rc, paso, c)
+        e["perfil_espesor"] = perfil
+
+    sol = integrar(c, e, y0)
     print("Integración terminada.")
     df = construir_resultados(sol.t, sol.y, e, c)
     return df, e, c
@@ -624,52 +742,18 @@ def construir_resultados(z, y, e, c):
     df = pd.DataFrame(y.T, columns=cols)
     df.insert(0, "z_m", z)
 
-    tp_vals = []
-    for _, row in df.iterrows():
-        FC2H6 = max(row["FC2H6"], 0.0)
-        FC2H4 = max(row["FC2H4"], 0.0)
-        FH2   = max(row["FH2"], 0.0)
-        FC3H8 = max(row["FC3H8"], 0.0)
-        FCH4  = max(row["FCH4"], 0.0)
-        FC3H6 = max(row["FC3H6"], 0.0)
-        FC2H2 = max(row["FC2H2"], 0.0)
-        FC4H6 = max(row["FC4H6"], 0.0)
-        FC    = max(row["FC"], 0.0)
-        FH2O  = max(row["FH2O"], 1e-20)
-        T     = max(row["T_K"], 300.0)
-        P     = max(row["P_Pa"], 1.0)
+    locales = []
+    for i, zi in enumerate(z):
+        F = np.maximum(y[0:10, i], 0.0)
+        F[9] = max(F[9], 1e-20)
+        locales.append(estado_local(zi, max(y[10, i], 300.0), max(y[11, i], 1.0), F, e, c))
 
-        FT = max(FC2H6 + FC2H4 + FH2 + FC3H8 + FCH4 + FC3H6 + FC2H2 + FC4H6 + FC + FH2O, 1e-20)
-        PM = (
-            FC2H6*30.07 + FC2H4*28.05 + FH2*2.0 + FC3H8*44.1 + FCH4*16.04 +
-            FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*PM_H2O
-        ) / (1000.0 * FT)
-        dens_gas = P * PM / (c["R"] * T)
-
-        d_eff, _ = diametro_efectivo(FC, e, c)
-        vel_gas = (4.0 * FT * PM) / (math.pi * (d_eff**2) * dens_gas)
-
-        xj = fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O)
-        mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
-        Re = d_eff * dens_gas * vel_gas / mum
-        Cpprom = (
-            FC2H6 * (c["R"] * (1.131 + 19.225e-3 * T - 5.561e-6 * T**2)) +
-            FC2H4 * (c["R"] * (1.424 + 14.394e-3 * T - 4.392e-6 * T**2)) +
-            FH2   * (c["R"] * (3.249 + 0.422e-3 * T + 0.083e5 * T**(-2))) +
-            FC3H8 * (c["R"] * (1.213 + 28.785e-3 * T - 8.824e-6 * T**2)) +
-            FCH4  * (c["R"] * (1.702 + 9.081e-3 * T - 2.164e-6 * T**2)) +
-            FC3H6 * (c["R"] * (1.637 + 22.706e-3 * T - 6.915e-6 * T**2)) +
-            FC2H2 * (c["R"] * (6.132 + 1.952e-3 * T - 1.299e5 * T**(-2))) +
-            FC4H6 * (c["R"] * (2.734 + 26.786e-3 * T - 8.882e-6 * T**2)) +
-            FH2O  * (c["R"] * (3.47 + 1.450e-3 * T + 0.121e5 * T**(-2))) +
-            FC    * (c["R"] * (1.771 + 0.771e-3 * T - 0.867e5 * T**(-2)))
-        ) / FT                      # J/mol.K
-        Cp_masico = Cpprom / PM     # J/kg.K (Pr requiere Cp por unidad de masa)
-        Pr = Cp_masico * mum / max(lamb_mix, 1e-20)
-        Tp = temperatura_pared(T, c["qz"], d_eff, Re, Pr, mum, lamb_mix, e, c)
-        tp_vals.append(Tp)
-
-    df["Tp_K"] = tp_vals
+    df["Tp_K"] = [l["Tpiel"] for l in locales]          # piel externa del tubo
+    df["Ts_coque_K"] = [l["Ts"] for l in locales]       # superficie del coque
+    df["Coke_mm"] = [1000.0 * l["espesor"] for l in locales]
+    df["Coke_g_m2_h"] = [1000.0 * l["rc"] for l in locales]
+    df["Reduccion_diam_pct"] = [100.0 * 2.0 * l["espesor"] / e["d"] for l in locales]
+    df["Coke_g_s"] = 12.0 * df["FC"]                     # coque depositándose, acumulado en z
 
     FT = df[["FC2H6","FC2H4","FH2","FC3H8","FCH4","FC3H6","FC2H2","FC4H6","FC","FH2O"]].sum(axis=1)
 
@@ -699,15 +783,6 @@ def construir_resultados(z, y, e, c):
     df["Tp_F"] = K_to_F(df["Tp_K"])
     df["P_psi"] = Pa_to_psi(df["P_Pa"])
     df["z_ft"] = df["z_m"] * M_TO_FT
-
-    df["Coke_mm"] = 24.0 * 3600.0 * 12.0 * df["FC"] * e["dt"] / (math.pi * e["L"] * e["d"] * c["DensiC"])
-    df["Coke_g_s"] = 12.0 * df["FC"]
-    df["Coke_g_m2_h"] = (3600.0 / (math.pi * e["d"] * e["L"])) * 12.0 * df["FC"]
-
-    df["Reduccion_diam_pct"] = (
-        (2.0 * 24.0 * 3600.0 * 12.0 * df["FC"] * e["dt"] / (1600.0 * math.pi * e["d"] * e["L"])) /
-        (e["d"] * 1000.0)
-    ) * 100.0
 
     F0_eth = e["XC2H6"] * e["FeH"] / 30.07
     df["Conversion_etano_pct"] = ((F0_eth - df["FC2H6"]) / F0_eth) * 100.0
