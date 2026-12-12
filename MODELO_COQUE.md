@@ -59,17 +59,21 @@ corrida, manteniendo esas condiciones. Se excluyeron:
 
 ### Error absoluto medio de la caída de presión [psi]
 
-| | Corridas | MATLAB (tesis) | Python, factor 1.00 | Python calibrado |
+| | Corridas | MATLAB (tesis) | Python, tubo liso | Python con rugosidad |
 |---|---|---|---|---|
-| HRT N°1 | 8 | 6.2 | 7.0 | 2.8 (factor 1.70) |
-| HRT N°3 | 6 | 4.8 | 3.2 | 2.9 (factor 1.15) |
+| HRT N°1 | 8 | 6.2 | 7.0 | 3.7 (0.4 mm; 3.2 con 0.5 mm) |
+| HRT N°3 | 6 | 4.8 | 3.2 | 3.0 (0.05 mm) |
 
 Resultados:
 
 - **MATLAB:** acierta al final de la corrida (días 81 a 92) porque predice 16 a 36 mm de coque uniforme, es decir, 30 a 67 % del diámetro. Ese espesor no es físico: la piel superaría el límite mucho antes, y la hoja de la Corrida 1 anota que al supervisor le pareció muy alta la capa de coque. En las corridas tempranas (días 5 a 14) el MATLAB subestima la caída de presión en ~6 psi.
 - **Planta:** la relación entre la caída de presión medida y la del tubo limpio casi no cambia entre el día 5 y el día 92. En el HRT N°1 es ~1.5 a los días 9-14 y 1.3-1.65 a los días 81-85. Esto indica que el coque aporta poca caída de presión durante la corrida, lo que concuerda con el modelo de coque fino (+2 a 3 psi en 90 días).
-- **Diferencia entre hornos:** la diferencia sistemática se corrige con un factor de fricción por horno (`factor_friccion`). Es estable en el tiempo, así que probablemente viene de tramos o accesorios que no están en el modelo, o de dónde están las tomas de presión (por ejemplo, venturis de entrada o la línea de transferencia).
-- **Ciclo:** el factor no cambia la duración del ciclo. Con la carga típica da 90.4, 90.5 y 91.0 días con factores 1.00, 1.15 y 1.70.
+- **Diferencia entre hornos:** las tomas de presión están justo a la entrada y a la salida de cada coil, así que la diferencia está en el coil mismo. Se modela como rugosidad absoluta de los tubos (`rugosidad_mm`), con fricción de Colebrook-White en los tramos rectos.
+  - HRT N°3: ≈ 0.05 mm, que es acero comercial nuevo.
+  - HRT N°1: ≈ 0.4 mm (rango 0.3-0.5). Concuerda con que los coils tienen tubos de distintas edades, porque solo se reemplazan los dañados.
+  - `rugosidad_mm` acepta un valor por tubo recto (lista de 10), para cuando se sepa qué tubos son nuevos y cuáles viejos.
+  - Con rugosidad 0 se usa la correlación original de tubo liso. Colebrook con rugosidad casi nula da ~2 % menos fricción.
+- **Ciclo:** la fricción no cambia la duración del ciclo. Con la carga típica da 90.4 a 91.0 días entre tubo liso y la fricción del HRT N°1.
 - **Criterio de +5 psi:** en planta la caída de presión sube más de 5 psi en los primeros días (por ejemplo, HRT N°1 del día 3 al día 9), y aun así los hornos siguieron hasta ~90 días. Por eso este criterio no parece ser el que termina la corrida real; el que manda es la piel.
 
 Los datos por corrida y los scripts quedan fuera del repositorio, porque son datos de planta.
@@ -77,7 +81,7 @@ Los datos por corrida y los scripts quedan fuera del repositorio, porque son dat
 ## Limitaciones y siguiente paso
 
 - **Calibración:** la duración del ciclo se basa en un solo dato, ~90 días a 1520 °F. La caída de presión ya está contrastada con 14 corridas, pero falta confirmar con registros DCS de temperatura de piel y fechas de decoking.
-- **Tomas de presión:** confirmar en planta dónde se miden la presión de entrada y la de salida. Eso explicaría el factor 1.70 del HRT N°1.
+- **Tomas de presión:** están a la entrada y a la salida de cada coil, y no hay medición de flujo por coil.
 - **Piel:** se calcula con el flux promedio. Con un factor de flux pico, el coque permitido baja.
 - **Fuego del horno:** sin acoplar la zona radiante, qz no aumenta a medida que el tubo se ensucia. Eso queda para la siguiente etapa.
 - **Coque inicial:** no se modela la deposición alta de los primeros días (Sundaram y Froment, 1981), ni el efecto del DMDS.

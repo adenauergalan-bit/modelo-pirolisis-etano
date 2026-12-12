@@ -187,16 +187,17 @@ with st.sidebar:
         format="%.2f"
     )
 
-    factor_friccion = st.number_input(
-        "Factor de fricción (calibración hidráulica)",
-        min_value=0.5,
-        max_value=3.0,
-        value=1.0,
-        step=0.05,
-        format="%.2f",
-        help="Multiplica la fricción del serpentín. Ajustado con las corridas reales de la "
-             "tesis: HRT N°1 = 1.70, HRT N°3 = 1.15 (1.00 = correlación sin calibrar). "
-             "No cambia la duración del ciclo, solo la caída de presión.",
+    rugosidad_mm = st.number_input(
+        "Rugosidad de los tubos [mm]",
+        min_value=0.0,
+        max_value=2.0,
+        value=0.0,
+        step=0.01,
+        format="%.3f",
+        help="Fricción con Colebrook. 0 = tubo liso (correlación original). Ajustada con las "
+             "corridas reales de la tesis: HRT N°3 ≈ 0.05 mm (acero nuevo), HRT N°1 ≈ 0.4 mm "
+             "(rango 0.3-0.5, tubos de distintas edades). Desde código se puede dar un valor "
+             "por tubo (lista de 10). No cambia la duración del ciclo, solo la caída de presión.",
     )
 
     with st.expander("Composición de la carga [% masa]"):
@@ -244,7 +245,7 @@ if correr:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
-        "factor_friccion": factor_friccion,
+        "rugosidad_mm": rugosidad_mm,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
 
@@ -301,7 +302,7 @@ elif correr_ciclo:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": 0.0,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
-        "factor_friccion": factor_friccion,
+        "rugosidad_mm": rugosidad_mm,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
     try:

@@ -112,6 +112,31 @@ LONGITUD_CURVA = 0.803
 def en_curva(z):
     return any(a < z < b for a, b in CURVAS_Z)
 
+N_TUBOS = len(CURVAS_Z) + 1   # tramos rectos del serpentín (10)
+
+def indice_tubo(z):
+    """Tramo recto (0..N_TUBOS-1) al que pertenece z; una curva cuenta con el tubo anterior."""
+    return sum(1 for a, b in CURVAS_Z if z >= b)
+
+def rugosidad_local_m(z, e):
+    """Rugosidad absoluta [m] en z: un valor para todo el serpentín o uno por tubo."""
+    r = e.get("rugosidad_m", 0.0)
+    if np.ndim(r) == 0:
+        return float(r)
+    return float(r[min(indice_tubo(z), len(r) - 1)])
+
+def factor_darcy(Re, rug_rel):
+    """
+    Factor de fricción de Darcy. Tubo liso (rug_rel = 0): correlación original del modelo,
+    f = 0.184 Re^-0.2. Tubo rugoso: Colebrook-White, resuelta por iteración de punto fijo.
+    """
+    if rug_rel <= 0.0:
+        return 0.184 * Re**(-0.2)
+    x = 1.0 / math.sqrt(0.184 * Re**(-0.2))
+    for _ in range(8):
+        x = -2.0 * math.log10(rug_rel / 3.7 + 2.51 * x / Re)
+    return 1.0 / x**2
+
 # Cinética de coque (ver condiciones_constantes)
 A_COQUE = 6.6e6        # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
 EA_COQUE = 2.24e5      # J/mol
@@ -150,7 +175,7 @@ def obtener_entradas_usuario():
         "FeV_lb_h": 1788.5,         # vapor/carga = 0.40
         "dias_operacion": 0.0,      # días
         "qz_BTU_h_ft2": 22500.0,    # flux sobre la superficie interna
-        "factor_friccion": 1.0,     # calibración hidráulica (ver MODELO_COQUE.md)
+        "rugosidad_mm": 0.0,        # 0 = liso; número o lista por tubo (ver MODELO_COQUE.md)
         "composicion_carga": dict(COMPOSICION_CARGA_DEFECTO),  # fracciones másicas
     }
     return entradas
@@ -251,9 +276,17 @@ def condiciones_entrada(c, entradas_usuario):
     e["d"]    = 0.108
     e["de"]   = 0.108 + 0.0156
     e["L"]    = 90.41
-    # Factor de calibración hidráulica: multiplica la fricción (tramos rectos y curvas).
-    # 1.0 = correlación pura. Ajustado con las corridas de planta (ver MODELO_COQUE.md).
-    e["factor_friccion"] = float(entradas_usuario.get("factor_friccion", 1.0) or 1.0)
+    # Rugosidad absoluta de los tubos [mm]: un número para todo el serpentín o una lista
+    # con un valor por tubo recto (N_TUBOS). 0 = tubo liso (correlación original).
+    # Ajustada por horno con las corridas de planta (ver MODELO_COQUE.md).
+    rug = entradas_usuario.get("rugosidad_mm", 0.0) or 0.0
+    if np.ndim(rug) == 0:
+        e["rugosidad_m"] = float(rug) / 1000.0
+    else:
+        rug = [float(x) / 1000.0 for x in rug]
+        if len(rug) != N_TUBOS:
+            raise ValueError(f"La rugosidad por tubo debe tener {N_TUBOS} valores.")
+        e["rugosidad_m"] = np.array(rug)
 
     e["pmH2"]   = 2.00
     e["pmCH4"]  = 16.04
@@ -429,10 +462,10 @@ def estado_local(z, T, P, F, e, c):
     mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
     Re = d_eff * dens_gas * vel_gas / mum
 
-    Fr = (0.092 * Re**(-0.2)) / d_eff
+    # Fr = f_Darcy / (2 d). Con rugosidad 0 es la correlación original 0.092 Re^-0.2 / d.
+    Fr = factor_darcy(Re, rugosidad_local_m(z, e) / d_eff) / (2.0 * d_eff)
     if en_curva(z):
         Fr += c["Fr_curva"]
-    Fr *= e.get("factor_friccion", 1.0)
 
     R = c["R"]
     Cp_molar = (
