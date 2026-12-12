@@ -76,3 +76,22 @@ En el caso de diseño con 50 ppm de DMDS, el efluente sale con H₂S ≈ 25 ppm 
 
 - Wang, Reyniers, Van Geem y Marin, *Ind. Eng. Chem. Res.* 47 (2008) 1468. https://core.ac.uk/download/55789945.pdf
 - Darvishi et al. (2023), dosis de DMDS en un banco de pruebas de etano. https://ojs.kmutnb.ac.th/index.php/ijst/article/download/6198/pdf_395
+
+## Dosificación óptima y segura de DMDS (primera versión, provisional)
+
+La app pide la **dosificación real** (en ppm masa sobre la carga o en kg/h por horno, repartido entre los 4 serpentines) y entrega la **dosis óptima pero segura** (`azufre.dosis_optima`).
+
+Criterio: la dosis recomendada es la menor que mantiene pasivado el serpentín con la carga en su extremo **bajo** de azufrados, sin pasar los límites aguas abajo con la carga en su extremo **alto**, más un margen de seguridad.
+
+| Criterio | Valor por defecto | Base |
+|---|---|---|
+| Rango de azufrados de la carga | 0× a 3× los valores de entrada | 3× ≈ máximo de H2S medido en la carga en 2022 |
+| Mínimo de azufre activo (S que pasa a H2S) | 20 ppm masa de S | Mínimo de coque de Darvishi 2023 (~20 ppm de DMDS ≈ 14 ppm S) con margen |
+| Margen sobre el mínimo | 20 % | Supuesto |
+| CS2 + tiofeno que agrega el DMDS en la entrada del R-4100A | ≤ 0.5 ppm masa | Planta 2022: 1.85 ppm con ~180 ppm de DMDS, asociado a la desactivación |
+| CO en la entrada del R-4100A | ≤ 60 ppm mol | Planta 2022: 30-80 ppm |
+| H2S a la torre cáustica | ≤ 200 ppm masa | Planta 2022: ~130 ppm |
+
+El efluente del modelo (salida de la T-4100) se lleva a la entrada del R-4100A con un factor de concentración de 1.97 (medido / modelo en 2022). El tiofeno de la carga pasa el horno casi sin cambio y no se controla con la dosis: si la carga sola supera el límite, la app lo avisa aparte.
+
+Con los valores por defecto la ventana segura queda en 30 a 58 ppm de DMDS. La recomendada es 36 ppm, frente a los ~180 ppm equivalentes estimados en 2022. El límite superior lo fija el CS2 + tiofeno que llega al R-4100A. Todos los criterios se pueden cambiar en la app y se afinarán con datos de planta (caudal real, cromatografías, duración de corridas).
