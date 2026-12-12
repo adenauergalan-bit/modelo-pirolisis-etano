@@ -14,7 +14,7 @@
 
    El cálculo se hace por fracciones de destino del azufre, sin acoplarlo a la cinética principal, porque a nivel de ppm no cambia ni la conversión ni la selectividad. El balance de S cierra exactamente.
 2. **Efecto del DMDS sobre el coque (`factor_coque_dmds`).** Multiplica la constante A del coque por un factor relativo a la *dosis de referencia*, que es la dosis de planta con la que se calibró el coque (los ~90 días). Si no se da una dosis de referencia, el factor es 1 y no hay efecto. Se aplica tanto a la corrida única como al ciclo hasta el decoking.
-3. **CO del efluente (`factor_co_dmds`).** Toma el CO de diseño (0.10 %) y lo multiplica por el factor relativo de la misma curva.
+3. **CO del efluente (`factor_co_dmds`).** La referencia es la condición de planta de 2022: ~55 ppm mol de CO (entre 30 y 80 ppm en la entrada al R-4100A) con ~180 ppm de DMDS. Para otras dosis se escala con la curva de literatura. El data sheet de diseño daba 1000 ppm, porque no consideraba DMDS.
 
 ## Datos de planta usados (ICP, agosto-septiembre de 2022)
 

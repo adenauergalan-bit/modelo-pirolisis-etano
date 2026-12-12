@@ -301,7 +301,7 @@ if correr:
         cs1, cs2, cs3 = st.columns(3)
         cs1.metric("Azufre que entra [g/h]", f"{res_s['S_total_entrada_g_h']:.1f}")
         cs2.metric("Factor de coque por DMDS", f"{res_s['factor_coque']:.2f}")
-        cs3.metric("CO estimado [% mol]", f"{res_s['CO_estimado_pctmol']:.3f}")
+        cs3.metric("CO estimado [ppm mol]", f"{res_s['CO_estimado_ppmmol']:.0f}")
         st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "
                    "Reemplazar con cromatografías de planta.")
 
@@ -403,4 +403,4 @@ elif correr_ciclo:
         st.error(f"Ocurrió un error al simular el ciclo: {ex}")
 
 else:
-    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo' o 'Simular ciclo hasta decoking'.")
+    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo' o 'Simular ciclo hasta decoking'.")

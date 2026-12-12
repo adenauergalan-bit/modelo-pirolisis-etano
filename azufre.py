@@ -76,8 +76,11 @@ DMDS_PPM_CURVA = np.array([0.0, 10.0, 20.0, 50.0, 75.0, 111.0, 150.0])
 COQUE_RELATIVO = np.array([82.88, 58.98, 8.84, 14.43, 17.59, 18.13, 30.21])   # mg/m2.s
 CO_RELATIVO = np.array([11366.0, 400.0, 2114.0, 2591.0, 2994.0, 4019.0, 6252.0])  # ppm masa
 
-# CO del efluente de diseño (data sheet, hoja "Diseño Gas Pirolisis"): 0.10 % mol.
+# CO del efluente. Data sheet de diseño: 0.10 % mol (1000 ppm). Planta 2022: 30-80 ppm mol en
+# la entrada del R-4100A (informe de operación sept. 2022; el CO no se retira en el lavado
+# cáustico), con la dosis de DMDS estimada de ~180 ppm. Se usa 55 ppm como referencia.
 CO_DISENO_PCTMOL = 0.10
+CO_PLANTA_PPMMOL = 55.0
 
 
 def _interp_log(x, xs, ys):
@@ -186,6 +189,7 @@ def resumen_desde_modelo(df, e, entradas_usuario):
                          entradas_usuario.get("dmds_ppm", 0.0), masa_seca)
     ref = entradas_usuario.get("dmds_ppm_referencia")
     res["factor_coque"] = factor_coque_dmds(entradas_usuario.get("dmds_ppm"), ref)
-    res["factor_CO"] = factor_co_dmds(entradas_usuario.get("dmds_ppm"), ref)
-    res["CO_estimado_pctmol"] = CO_DISENO_PCTMOL * res["factor_CO"]
+    # CO: relativo a la condición de planta 2022 (~55 ppm con ~180 ppm de DMDS)
+    res["factor_CO"] = factor_co_dmds(entradas_usuario.get("dmds_ppm", 0.0), DMDS_PPM_PLANTA_ESTIMADO)
+    res["CO_estimado_ppmmol"] = CO_PLANTA_PPMMOL * res["factor_CO"]
     return res
