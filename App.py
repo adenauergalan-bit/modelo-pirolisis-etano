@@ -3,7 +3,11 @@ import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
 
-from motor_reactor import resolver_reactor_core, construir_balance_masa_extremos
+from motor_reactor import (
+    resolver_reactor_core,
+    construir_balance_masa_extremos,
+    COMPOSICION_CARGA_DEFECTO,
+)
 
 
 st.set_page_config(
@@ -21,7 +25,7 @@ def exportar_excel_bytes(df, balance_df, entradas_usuario):
 
     resumen_entradas = pd.DataFrame({
         "Variable": list(entradas_usuario.keys()),
-        "Valor": list(entradas_usuario.values())
+        "Valor": [str(v) if isinstance(v, dict) else v for v in entradas_usuario.values()]
     })
 
     export_cols = [
@@ -128,16 +132,16 @@ with st.sidebar:
         "Temperatura de entrada [°F]",
         min_value=500.0,
         max_value=2000.0,
-        value=890.33,
+        value=1184.0,
         step=1.0,
         format="%.2f"
     )
 
     Pin_psi = st.number_input(
-        "Presión de entrada [psi]",
+        "Presión de entrada [psia]",
         min_value=1.0,
         max_value=200.0,
-        value=43.563,
+        value=44.85,
         step=0.1,
         format="%.3f"
     )
@@ -146,7 +150,7 @@ with st.sidebar:
         "Flujo másico de carga [lb/h]",
         min_value=1.0,
         max_value=1000000.0,
-        value=3174.66,
+        value=4471.0,
         step=10.0,
         format="%.2f"
     )
@@ -155,7 +159,7 @@ with st.sidebar:
         "Flujo másico de vapor [lb/h]",
         min_value=0.0,
         max_value=1000000.0,
-        value=952.40,
+        value=1788.5,
         step=10.0,
         format="%.2f"
     )
@@ -170,13 +174,32 @@ with st.sidebar:
     )
 
     qz_BTU_h_ft2 = st.number_input(
-        "Flujo de calor qz [BTU/h-ft²]",
+        "Flujo de calor qz sobre superficie interna [BTU/h-ft²]",
         min_value=0.0,
         max_value=500000.0,
-        value=24282.57,
+        value=22500.0,
         step=100.0,
         format="%.2f"
     )
+
+    with st.expander("Composición de la carga [% masa]"):
+        nombres = {
+            "C2H6": "Etano", "C2H4": "Etileno", "H2": "Hidrógeno", "C3H8": "Propano",
+            "CH4": "Metano", "C3H6": "Propileno", "C2H2": "Acetileno", "C4H6": "Butadieno",
+        }
+        composicion_pct = {}
+        for clave, nombre in nombres.items():
+            composicion_pct[clave] = st.number_input(
+                f"{nombre} ({clave})",
+                min_value=0.0,
+                max_value=100.0,
+                value=100.0 * COMPOSICION_CARGA_DEFECTO[clave],
+                step=0.1,
+                format="%.3f",
+                key=f"comp_{clave}",
+            )
+        suma_pct = sum(composicion_pct.values())
+        st.caption(f"Suma: {suma_pct:.3f} % (se normaliza a 100 %)")
 
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
@@ -188,6 +211,7 @@ if correr:
         "FeV_lb_h": FeV_lb_h,
         "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
+        "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
 
     try:
@@ -236,4 +260,4 @@ if correr:
         st.error(f"Ocurrió un error al ejecutar el modelo: {ex}")
 
 else:
-    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo'.")
+    st.info("Ingresa las condiciones en la barra lateral y pulsa 'Ejecutar modelo'.")
