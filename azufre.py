@@ -2,6 +2,9 @@
 """
 Azufrados y DMDS en la pirólisis de etano  —  VERSIÓN PROVISIONAL (diciembre 2026)
 
+Carga y destino del DMDS calibrados con muestras ICP de planta (ago-sep 2022); el efecto
+sobre el coque y el CO sigue siendo de literatura.
+
 Todos los valores numéricos de este módulo son SUPUESTOS DE LITERATURA mientras llegan
 las cromatografías de planta (carga y efluente). Están agrupados al inicio para
 reemplazarlos fácilmente. Ver AZUFRADOS.md.
@@ -22,41 +25,48 @@ import numpy as np
 # -----------------------------------------------------------------------------
 # SUPUESTOS PROVISIONALES
 # -----------------------------------------------------------------------------
-# Azufrados típicos de un etano de lado frío de FCC tratado con amina [ppm mol en la carga].
-# Provisional: orden de magnitud de corrientes tratadas (la especificación del PGR de la
-# misma planta es H2S < 2 ppm y COS < 20 ppm). Reemplazar con cromatografía de carga.
+# Azufrados de la carga [ppm mol]. Base: muestras ICP ago-sep 2022 de las corrientes
+# etano-etileno de UOP I y UOP II que cargan a Etileno II (13 muestras; promedio con N.D. = 0,
+# convertido de ppm masa a ppm mol con PM de carga ~29.6). Turboexpander: COS ~0.2 ppm masa.
+# Los tiofenos incluyen tiofeno + trimetiltiofeno.
 CARGA_AZUFRADOS_DEFECTO_PPMMOL = {
-    "H2S": 2.0,
-    "COS": 10.0,
-    "CS2": 1.0,
-    "CH3SH": 2.0,      # metil mercaptano
-    "C2H5SH": 1.0,     # etil mercaptano
-    "Tiofeno": 0.5,
+    "H2S": 1.2,        # 1.36 ppm masa (máx 4.3)
+    "COS": 0.05,       # 0.03-0.2 ppm masa
+    "CS2": 0.0,        # N.D. en la carga
+    "CH3SH": 0.0,      # N.D. en la carga (sí aparece en el lado frío de UOP I aguas arriba)
+    "C2H5SH": 0.0,     # N.D.
+    "DEDS": 0.02,      # dietildisulfuro 0.09 ppm masa (máx 1.2)
+    "Tiofeno": 0.06,   # tiofeno 0.09 + trimetiltiofeno 0.14 ppm masa
 }
 
-ESPECIES_S = ["H2S", "COS", "CS2", "CH3SH", "C2H5SH", "Tiofeno", "DMDS"]
-ATOMOS_S = {"H2S": 1, "COS": 1, "CS2": 2, "CH3SH": 1, "C2H5SH": 1, "Tiofeno": 1, "DMDS": 2}
+ESPECIES_S = ["H2S", "COS", "CS2", "CH3SH", "C2H5SH", "DEDS", "Tiofeno", "DMDS"]
+ATOMOS_S = {"H2S": 1, "COS": 1, "CS2": 2, "CH3SH": 1, "C2H5SH": 1, "DEDS": 2, "Tiofeno": 1, "DMDS": 2}
+PM_S = {"H2S": 34.08, "COS": 60.07, "CS2": 76.14, "CH3SH": 48.11, "C2H5SH": 62.13,
+        "DEDS": 122.25, "Tiofeno": 84.14, "DMDS": 94.20}
 PM_DMDS = 94.20   # CH3-S-S-CH3
 
-# Destino de cada azufrado en el serpentín (fracción de los átomos de S que sale como
-# cada especie). Provisional, de comportamiento cualitativo reportado en la literatura:
-# - DMDS se descompone por completo (> 99 %) antes de ~600 °C; el azufre sale casi todo
-#   como H2S, con algo de CH3SH, CS2 y COS.
-# - Los mercaptanos se descomponen casi por completo a COT > 800 °C.
-# - COS y CS2 se hidrolizan solo en parte con el vapor (COS + H2O -> CO2 + H2S;
-#   CS2 + 2 H2O -> CO2 + 2 H2S).
-# - El tiofeno es térmicamente muy estable: pasa casi sin reaccionar.
+# Destino del azufre en el serpentín (fracción de átomos de S que sale como cada especie).
+# DMDS: calibrado con 6 muestras del gas de pirólisis a la salida de la T-4100 (ago-sep 2022):
+#   98.2 % H2S, 0.9 % CH3SH, 0.6 % C2H5SH, 0.1 % CS2, 0.2 % tiofeno; COS N.D.
+#   El tiofeno y el CS2 se FORMAN en el horno (la carga casi no los trae).
+# Resto de especies: supuestos de literatura (poca masa en la carga, no se pueden calibrar).
 DESTINO_S = {
-    #            H2S    COS    CS2    CH3SH  Tiofeno
     "H2S":     {"H2S": 1.00},
-    "DMDS":    {"H2S": 0.93, "CH3SH": 0.03, "CS2": 0.02, "COS": 0.02},
+    "DMDS":    {"H2S": 0.982, "CH3SH": 0.009, "C2H5SH": 0.006, "CS2": 0.001, "Tiofeno": 0.002},
+    "DEDS":    {"H2S": 0.97, "C2H5SH": 0.02, "CH3SH": 0.01},
     "CH3SH":   {"H2S": 0.95, "CH3SH": 0.04, "CS2": 0.01},
     "C2H5SH":  {"H2S": 0.97, "CH3SH": 0.02, "CS2": 0.01},
     "COS":     {"COS": 0.50, "H2S": 0.50},
     "CS2":     {"CS2": 0.70, "H2S": 0.25, "COS": 0.05},
     "Tiofeno": {"Tiofeno": 0.90, "H2S": 0.10},
 }
-ESPECIES_SALIDA = ["H2S", "COS", "CS2", "CH3SH", "Tiofeno"]
+ESPECIES_SALIDA = ["H2S", "COS", "CS2", "CH3SH", "C2H5SH", "Tiofeno"]
+
+# Dosis de DMDS equivalente estimada en planta (ago-sep 2022): el gas de pirólisis a la
+# salida de la T-4100 trae ~125 ppm masa de S (130 ppm masa de H2S); la carga aporta ~1.5.
+# => ~180 ppm masa de DMDS sobre la carga de hidrocarburo. PROVISIONAL: confirmar con el
+# caudal real de inyección (parte del H2S puede quedar en el agua de quench).
+DMDS_PPM_PLANTA_ESTIMADO = 180.0
 
 # Efecto relativo de la dosis de DMDS (ppm masa sobre la carga) sobre la velocidad de coque
 # y sobre el CO. Curvas de Darvishi et al. (2023), banco de etano a 845 °C.
@@ -76,15 +86,22 @@ def _interp_log(x, xs, ys):
     return float(np.exp(np.interp(x, xs, np.log(ys))))
 
 
+# Mientras la curva no se calibre con corridas de planta, el factor se limita a este rango
+# para no prometer cambios de duración de corrida mayores que lo que se puede sustentar.
+FACTOR_COQUE_MIN, FACTOR_COQUE_MAX = 0.5, 2.0
+
+
 def factor_coque_dmds(dmds_ppm, dmds_ppm_referencia=None):
     """
     Factor sobre la velocidad de coque por cambiar la dosis de DMDS respecto a la dosis
-    con la que se calibró el modelo. Sin dosis de referencia devuelve 1.
+    con la que se calibró el modelo. Sin dosis de referencia devuelve 1. Acotado a
+    [FACTOR_COQUE_MIN, FACTOR_COQUE_MAX].
     """
     if dmds_ppm_referencia is None or dmds_ppm is None:
         return 1.0
-    return _interp_log(dmds_ppm, DMDS_PPM_CURVA, COQUE_RELATIVO) / \
+    f = _interp_log(dmds_ppm, DMDS_PPM_CURVA, COQUE_RELATIVO) / \
         _interp_log(dmds_ppm_referencia, DMDS_PPM_CURVA, COQUE_RELATIVO)
+    return float(np.clip(f, FACTOR_COQUE_MIN, FACTOR_COQUE_MAX))
 
 
 def factor_co_dmds(dmds_ppm, dmds_ppm_referencia=None):
@@ -95,7 +112,7 @@ def factor_co_dmds(dmds_ppm, dmds_ppm_referencia=None):
 
 
 def balance_azufre(FeH_g_s, PM_carga_g_mol, F_salida_mol_s, azufrados_carga_ppmmol=None,
-                   dmds_ppm=0.0):
+                   dmds_ppm=0.0, masa_gas_seco_g_s=None):
     """
     Balance de azufre del serpentín.
 
@@ -128,10 +145,13 @@ def balance_azufre(FeH_g_s, PM_carga_g_mol, F_salida_mol_s, azufrados_carga_ppmm
     S_in = sum(entrada[k] * ATOMOS_S[k] for k in entrada) * 32.06 * 3600.0
     S_out = sum(salida[k] * ATOMOS_S.get(k, 1) for k in salida) * 32.06 * 3600.0
     ppm = {k: 1e6 * v / max(F_salida_mol_s, 1e-20) for k, v in salida.items()}
+    masa_gas = (FeH_g_s if masa_gas_seco_g_s is None else masa_gas_seco_g_s)
+    ppm_masa = {k: 1e6 * v * PM_S[k] / max(masa_gas, 1e-20) for k, v in salida.items()}
     return {
         "entrada_mol_s": entrada,
         "salida_mol_s": salida,
         "salida_ppmmol": ppm,
+        "salida_ppmmasa": ppm_masa,
         "S_total_entrada_g_h": S_in,
         "S_total_salida_g_h": S_out,
     }
@@ -146,6 +166,7 @@ def tabla_azufre(resultado):
         filas.append({
             "Especie": k,
             "Efluente ppm mol (gas seco)": resultado["salida_ppmmol"][k],
+            "Efluente ppm masa (gas seco)": resultado["salida_ppmmasa"][k],
             "Azufre g/h": mol * ATOMOS_S.get(k, 1) * 32.06 * 3600.0,
         })
     return pd.DataFrame(filas)
@@ -157,9 +178,12 @@ def resumen_desde_modelo(df, e, entradas_usuario):
     PM_carga = e["FeH"] / max(F_carga, 1e-20)
     fin = df.iloc[-1]
     F_seco = sum(float(fin[k]) for k in ["FC2H6", "FC2H4", "FH2", "FC3H8", "FCH4", "FC3H6", "FC2H2", "FC4H6"])
+    PM = {"FC2H6": 30.07, "FC2H4": 28.05, "FH2": 2.0, "FC3H8": 44.1, "FCH4": 16.04,
+          "FC3H6": 42.08, "FC2H2": 26.04, "FC4H6": 54.09}
+    masa_seca = sum(float(fin[k]) * PM[k] for k in PM)
     res = balance_azufre(e["FeH"], PM_carga, F_seco,
                          entradas_usuario.get("azufrados_carga_ppmmol"),
-                         entradas_usuario.get("dmds_ppm", 0.0))
+                         entradas_usuario.get("dmds_ppm", 0.0), masa_seca)
     ref = entradas_usuario.get("dmds_ppm_referencia")
     res["factor_coque"] = factor_coque_dmds(entradas_usuario.get("dmds_ppm"), ref)
     res["factor_CO"] = factor_co_dmds(entradas_usuario.get("dmds_ppm"), ref)

@@ -222,16 +222,21 @@ with st.sidebar:
 
     with st.expander("Azufrados y DMDS (provisional)"):
         st.caption(
-            "Valores por defecto = supuestos de literatura, no datos de planta. "
+            "Carga y destino del DMDS: muestras ICP de planta (ago-sep 2022). "
+            "Efecto sobre coque y CO: literatura (provisional). "
             "El DMDS cambia el coque solo si se indica la dosis de referencia "
             "(la dosis de planta con la que se calibró el coque)."
         )
         dmds_ppm = st.number_input("DMDS inyectado [ppm masa sobre la carga]", min_value=0.0,
-                                   max_value=500.0, value=0.0, step=5.0, format="%.1f")
+                                   max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
+                                   format="%.1f",
+                                   help="~180 ppm = dosis equivalente estimada del H2S medido a la salida "
+                                        "de la T-4100 (ago-sep 2022). Confirmar con el caudal real.")
         usar_ref = st.checkbox("Aplicar efecto del DMDS sobre el coque y el CO", value=False)
         dmds_ref = st.number_input("Dosis de referencia de la calibración [ppm masa]", min_value=0.0,
-                                   max_value=500.0, value=20.0, step=5.0, format="%.1f",
-                                   disabled=not usar_ref)
+                                   max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
+                                   format="%.1f", disabled=not usar_ref,
+                                   help="Factor de coque limitado a 0.5-2.0 hasta calibrar con corridas de planta.")
         azufrados_carga = {}
         for clave, valor in azufre.CARGA_AZUFRADOS_DEFECTO_PPMMOL.items():
             azufrados_carga[clave] = st.number_input(

@@ -1,6 +1,10 @@
 # Azufrados y DMDS — versión provisional (diciembre 2026)
 
-> **Importante:** todos los números de `azufre.py` son supuestos de literatura y deben reemplazarse cuando lleguen las cromatografías de planta de la carga y del efluente. Los data sheets del H4100 no traen azufrados. El efluente de diseño (hoja "Diseño Gas Pirolisis") solo reporta CO 0.10 % mol y CO₂ 0.06 % mol.
+> **Estado:** dos partes ya están calibradas con muestras de planta del ICP (agosto-septiembre de 2022):
+> - los azufrados de la carga;
+> - el destino del azufre del DMDS.
+>
+> El efecto del DMDS sobre el coque y el CO sigue tomado de la literatura. Se reemplaza cuando haya cromatografías nuevas y corridas con dosis conocida. Los data sheets del H4100 no traen azufrados. El efluente de diseño (hoja "Diseño Gas Pirolisis") solo reporta CO 0.10 % mol y CO₂ 0.06 % mol.
 
 ## Qué hace el modelo
 
@@ -12,21 +16,41 @@
 2. **Efecto del DMDS sobre el coque (`factor_coque_dmds`).** Multiplica la constante A del coque por un factor relativo a la *dosis de referencia*, que es la dosis de planta con la que se calibró el coque (los ~90 días). Si no se da una dosis de referencia, el factor es 1 y no hay efecto. Se aplica tanto a la corrida única como al ciclo hasta el decoking.
 3. **CO del efluente (`factor_co_dmds`).** Toma el CO de diseño (0.10 %) y lo multiplica por el factor relativo de la misma curva.
 
-## Supuestos
+## Datos de planta usados (ICP, agosto-septiembre de 2022)
+
+Valores en ppm masa, promedio con N.D. = 0.
+
+| Corriente | H₂S | COS | CH₃SH | C₂H₅SH | CS₂ | Tiofenos | S total |
+|---|---|---|---|---|---|---|---|
+| Carga etano-etileno de UOP I y UOP II (13 muestras) | 1.36 (máx 4.3) | 0.03 | N.D. | N.D. | N.D. | 0.23 | 1.7 |
+| Etano de Turboexpander (2 muestras) | N.D. | 0.21 | N.D. | N.D. | N.D. | N.D. | 0.2 |
+| Gas de pirólisis a la salida de la T-4100 (6 muestras) | 130 | N.D. | 1.75 | 1.34 | 0.13 | 0.42 | 134 |
+| Entrada al R-4100A, después del lavado cáustico (6 muestras) | 0.13 | N.D. | N.D. | N.D. | 0.74 | 1.11 | 2.0 |
+
+Lectura de los datos:
+
+- **El azufre del efluente viene del DMDS.** La carga aporta ~1.5 ppm de S y el efluente lleva ~125. Eso equivale a una dosis de DMDS de ~180 ppm masa sobre la carga (`DMDS_PPM_PLANTA_ESTIMADO`). Hay que confirmarla con el caudal real de inyección.
+- **Destino del azufre del DMDS:** 98.2 % sale como H₂S, 0.9 % como CH₃SH, 0.6 % como C₂H₅SH, 0.1 % como CS₂ y 0.2 % como tiofeno. No se detecta COS.
+- **El horno forma tiofeno y CS₂**, porque la carga casi no los trae.
+- **El lavado cáustico no retira el CS₂ ni el tiofeno**, así que llegan al R-4100A (~2 ppm). Queda anotado para cuando se trabaje el problema del catalizador.
+
+Con la dosis de 180 ppm y el caso de diseño, el modelo reproduce el efluente de la T-4100:
+
+| ppm masa | H₂S | CH₃SH | C₂H₅SH | CS₂ | Tiofeno |
+|---|---|---|---|---|---|
+| Planta | 130 | 1.75 | 1.34 | 0.13 | 0.42 |
+| Modelo | 129 | 1.66 | 1.43 | 0.15 | 0.79 |
+
+## Supuestos que siguen siendo de literatura
 
 | Tema | Valor provisional | Base |
 |---|---|---|
-| Azufrados en la carga (ppm mol) | H₂S 2, COS 10, CS₂ 1, CH₃SH 2, C₂H₅SH 1, tiofeno 0.5 | Orden de magnitud para etano del lado frío de la FCC tratado con amina. La especificación del PGR de la misma planta es H₂S < 2 ppm y COS < 20 ppm. |
-| DMDS | Se descompone > 99 %. Su azufre sale 93 % como H₂S, 3 % como CH₃SH, 2 % como CS₂ y 2 % como COS. | Se descompone por completo antes de ~600 °C. |
-| Mercaptanos | 95-97 % pasa a H₂S | Se descomponen a COT > 800 °C. |
-| COS | 50 % se hidroliza a H₂S | COS + H₂O → CO₂ + H₂S, parcial. |
-| CS₂ | 70 % sale sin reaccionar, 25 % como H₂S y 5 % como COS | Hidrólisis parcial. |
-| Tiofeno | 90 % sale sin reaccionar | Es térmicamente muy estable. |
-| Coque y CO frente a la dosis de DMDS | Curvas de banco de Darvishi et al. (2023): mínimo de coque a 20 ppm masa y de CO a 10 ppm. Se usan solo de forma relativa. | Etano a 845 °C. |
+| COS, CS₂, mercaptanos y tiofeno de la carga | COS: 50 % se hidroliza. CS₂: 70 % sale sin reaccionar. Mercaptanos: ~96 % pasa a H₂S. Tiofeno: 90 % sale sin reaccionar. | En la carga vienen en cantidades demasiado pequeñas para calibrarlos. |
+| Coque y CO frente a la dosis de DMDS | Curvas de Darvishi et al. (2023), usadas solo en forma relativa a la dosis de referencia. **El factor de coque se limita a 0.5-2.0.** | Banco de pruebas de etano a 845 °C. |
 
 ## Resultados de prueba
 
-Con la carga típica, COT 1520 °F y dosis de referencia de 20 ppm:
+Esta prueba se hizo con la versión anterior, antes del límite de 0.5-2.0 en el factor de coque. Carga típica, COT 1520 °F y dosis de referencia de 20 ppm:
 
 | Dosis de DMDS | Factor de coque | Fin de corrida |
 |---|---|---|
@@ -44,7 +68,7 @@ En el caso de diseño con 50 ppm de DMDS, el efluente sale con H₂S ≈ 25 ppm 
 
 ## Para reemplazar con datos de planta
 
-- `CARGA_AZUFRADOS_DEFECTO_PPMMOL`: con la cromatografía de la carga.
+- `CARGA_AZUFRADOS_DEFECTO_PPMMOL`: con cromatografías nuevas de la carga. Ya tiene los datos ICP de 2022.
 - `DESTINO_S`: ajustarlo comparando la cromatografía de la carga con la del efluente del mismo horno.
 - `COQUE_RELATIVO` y `CO_RELATIVO`: con la duración de corridas pasadas a distintas dosis y con el CO del efluente.
 
