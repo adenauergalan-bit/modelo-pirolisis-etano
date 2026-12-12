@@ -137,8 +137,11 @@ def factor_darcy(Re, rug_rel):
         x = -2.0 * math.log10(rug_rel / 3.7 + 2.51 * x / Re)
     return 1.0 / x**2
 
+# Factor sobre k5 ajustado con las cromatografías de planta (1.0 = valor del MATLAB)
+FACTOR_K5 = 0.2
+
 # Cinética de coque (ver condiciones_constantes)
-A_COQUE = 6.6e6        # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
+A_COQUE = 6.45e6       # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
 EA_COQUE = 2.24e5      # J/mol
 N_COQUE = 1.34
 
@@ -193,7 +196,9 @@ def condiciones_constantes(Tin, qz_w_m2):
     c["ko2"] = 3.85e11
     c["ko3"] = 5.89e10
     c["ko4"] = 4.69e10
-    c["ko5"] = 6.81e8
+    # k5 (C3H6 <-> C2H2 + CH4): el MATLAB usaba 6.81e8 (Sundaram-Froment da 9.814e8).
+    # Ajustado contra 6 cromatografías de planta (oct. 2016): ver AJUSTE_K5.md.
+    c["ko5"] = 6.81e8 * FACTOR_K5
     c["ko6"] = 1.03e9
     c["ko7"] = 6.37e23
     c["ko8"] = 7.08e10
