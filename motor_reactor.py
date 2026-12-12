@@ -179,6 +179,10 @@ def obtener_entradas_usuario():
         "dias_operacion": 0.0,      # días
         "qz_BTU_h_ft2": 22500.0,    # flux sobre la superficie interna
         "rugosidad_mm": 0.0,        # 0 = liso; número o lista por tubo (ver MODELO_COQUE.md)
+        # Azufrados y DMDS (provisional, ver AZUFRADOS.md)
+        "dmds_ppm": 0.0,              # ppm masa sobre la carga de hidrocarburo
+        "dmds_ppm_referencia": None,  # dosis con la que se calibró el coque (None = sin efecto)
+        "azufrados_carga_ppmmol": None,  # None = supuestos de literatura de azufre.py
         "composicion_carga": dict(COMPOSICION_CARGA_DEFECTO),  # fracciones másicas
     }
     return entradas
@@ -654,6 +658,11 @@ def preparar_modelo(entradas_usuario, qz_w_m2=None, Pin_Pa=None, perfil_espesor=
     e = condiciones_entrada(c, entradas_usuario)
     if Pin_Pa is not None:
         e["Pin"] = Pin_Pa
+    # Efecto provisional del DMDS sobre el coque, relativo a la dosis de calibración (azufre.py)
+    import azufre
+    c["factor_coque_dmds"] = azufre.factor_coque_dmds(
+        entradas_usuario.get("dmds_ppm"), entradas_usuario.get("dmds_ppm_referencia"))
+    c["A_coque"] *= c["factor_coque_dmds"]
     e["perfil_espesor"] = perfil_espesor
     y0 = condiciones_estadoinicial(e)
     return c, e, y0
