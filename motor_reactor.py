@@ -9,7 +9,15 @@ Versión actualizada con:
 - Exportación a Excel con hoja adicional de balance
 
 Notas:
-- Se protege el core fenomenológico del modelo.
+- Base: código MATLAB de la tesis (Anexo C.7) con correcciones verificadas
+  (ver CORRECCIONES.md): calor qz*pi*d sobre la superficie interna, viscosidad y
+  conductividad de mezcla por Wilke con fracciones molares, diámetro con coque
+  d - 2*espesor, constante de Cp del acetileno, término d(1/M)/dz en dP/dz,
+  pérdida en curvas y PM del agua.
+- La cinética (k1..k9) se conserva igual al MATLAB. k5 = 6.81e8 difiere del valor
+  de Sundaram-Froment (9.814e8); su ajuste con datos de planta queda como
+  propuesta aparte.
+- qz = flux de calor sobre la superficie INTERNA del tubo.
 - Se conserva solve_ivp(BDF) para aproximar ode15s de MATLAB.
 - Las salidas se reportan en unidades inglesas.
 """
@@ -83,6 +91,34 @@ def safe_pos(x, eps=1e-20):
     return np.maximum(x, eps)
 
 # -----------------------------------------------------------------------------
+# PARÁMETROS GEOMÉTRICOS Y DE CARGA
+# -----------------------------------------------------------------------------
+PM_H2O = 18.015  # g/mol (el MATLAB usaba 18.15)
+
+# Serpentín HRT N°2: tramos rectos y 9 curvas en U (Tabla C.6.12 de la tesis)
+CURVAS_Z = [
+    (8.79, 9.594), (17.794, 18.597), (26.797, 27.601), (35.801, 36.604),
+    (44.804, 45.608), (53.808, 54.611), (62.811, 63.615), (71.815, 72.618),
+    (80.818, 81.622),
+]
+
+# Pérdida por curva de Nekrasov: xi = 0.3108 (tesis, Anexo C.6, rb = 0.12 m).
+# El término xi/(pi*rb) vale sobre una longitud pi*rb = 0.377 m; repartido sobre la
+# longitud de cada U del modelo (0.803 m) da xi/0.803 = 0.387 1/m. El MATLAB aplicaba
+# 0.8244 1/m sobre 0.803 m, es decir 2.1 veces la pérdida por curva.
+XI_CURVA = 0.3108
+LONGITUD_CURVA = 0.803
+
+def en_curva(z):
+    return any(a < z < b for a, b in CURVAS_Z)
+
+# Composición másica de la carga por defecto: data sheet del HRT N°2 (diseño, 60 % conv.)
+COMPOSICION_CARGA_DEFECTO = {
+    "C2H6": 0.97164, "C2H4": 0.00364, "H2": 0.0, "C3H8": 0.01598,
+    "CH4": 0.00581, "C3H6": 0.00294, "C2H2": 0.0, "C4H6": 0.0,
+}
+
+# -----------------------------------------------------------------------------
 # ENTRADAS DEL USUARIO
 # -----------------------------------------------------------------------------
 def obtener_entradas_usuario():
@@ -96,13 +132,16 @@ def obtener_entradas_usuario():
     - dias_operacion  : días
     - qz_BTU_h_ft2    : BTU/h-ft²
     """
+    # Valores por defecto: data sheet del HRT N°2 por serpentín (diseño, 60 % de conversión).
+    # qz = 22500 BTU/h-ft2 (~71 kW/m2 sobre la superficie interna) da ~1118 K a la salida.
     entradas = {
-        "Tin_F": 890.33,            # ~750 K
-        "Pin_psi": 43.563,          # ~300356 Pa
-        "FeH_lb_h": 3174.66,        # equivalente a 400 g/s
-        "FeV_lb_h": 952.40,         # equivalente a 120 g/s
+        "Tin_F": 1184.0,            # 913 K
+        "Pin_psi": 44.85,           # psia (30.15 psig)
+        "FeH_lb_h": 4471.0,         # 17884 lb/h por horno / 4 serpentines
+        "FeV_lb_h": 1788.5,         # vapor/carga = 0.40
         "dias_operacion": 0.0,      # días
-        "qz_BTU_h_ft2": 24282.57,   # equivalente aproximado a 76600 W/m²
+        "qz_BTU_h_ft2": 22500.0,    # flux sobre la superficie interna
+        "composicion_carga": dict(COMPOSICION_CARGA_DEFECTO),  # fracciones másicas
     }
     return entradas
 
@@ -143,7 +182,7 @@ def condiciones_constantes(Tin, qz_w_m2):
     c["pmC3H6"] = 42.08
     c["pmC3H8"] = 44.10
     c["pmC4H6"] = 54.09
-    c["pmH2O"]  = 18.15
+    c["pmH2O"]  = PM_H2O
     c["pmC"]    = 12.00
 
     c["pmj"] = np.array([
@@ -151,7 +190,9 @@ def condiciones_constantes(Tin, qz_w_m2):
         c["pmC3H6"], c["pmC3H8"], c["pmH2O"], c["pmC4H6"]
     ], dtype=float)
 
+    # qz: flux de calor sobre la superficie INTERNA del tubo [W/m2]
     c["qz"] = qz_w_m2
+    c["Fr_curva"] = XI_CURVA / LONGITUD_CURVA
     c["DensiC"] = 1600.0
     c["bolt"] = 5.67e-8
     c["lant"] = 29.6
@@ -177,16 +218,17 @@ def condiciones_entrada(c, entradas_usuario):
 
     e["Th"]  = 1374.0
 
-    # Composición de entrada original del modelo
-    e["XC2H6"] = 0.9716
-    e["XC2H4"] = 0.0036
-    e["XH2"]   = 0.0
-    e["XC3H8"] = 0.01609
-    e["XCH4"]  = 0.00581
-    e["XC3H6"] = 0.0
-    e["XC2H2"] = 0.0
-    e["XC4H6"] = 0.0
-    e["XC"]    = 0.0
+    # Composición másica de la carga (editable desde entradas_usuario["composicion_carga"])
+    comp = dict(COMPOSICION_CARGA_DEFECTO)
+    comp.update(entradas_usuario.get("composicion_carga", {}) or {})
+    total = sum(comp.values())
+    if total <= 0:
+        raise ValueError("La composición de la carga debe sumar más de 0.")
+    for clave in COMPOSICION_CARGA_DEFECTO:
+        e["X" + clave] = comp.get(clave, 0.0) / total
+    if e["XC2H6"] <= 0:
+        raise ValueError("La carga debe contener etano.")
+    e["XC"] = 0.0
 
     e["AH"]   = 167.0
     e["lant"] = 29.6
@@ -202,7 +244,7 @@ def condiciones_entrada(c, entradas_usuario):
     e["pmC3H6"] = 42.08
     e["pmC3H8"] = 44.10
     e["pmC4H6"] = 54.09
-    e["pmH2O"]  = 18.15
+    e["pmH2O"]  = PM_H2O
     e["pmC"]    = 12.00
 
     e["FMC2H6"] = e["XC2H6"] * e["FeH"] / e["pmC2H6"]
@@ -281,77 +323,81 @@ def condiciones_estadoinicial(e):
     y0[6]  = e["XC2H2"] * e["FeH"] / 26.04
     y0[7]  = e["XC4H6"] * e["FeH"] / 54.09
     y0[8]  = e["XC"]    * e["FeH"] / 12.0
-    y0[9]  = e["FeV"]   / 18.15
+    y0[9]  = e["FeV"]   / PM_H2O
     y0[10] = e["Tin"]
     y0[11] = e["Pin"]
     return y0
 
 # -----------------------------------------------------------------------------
-# PROPIEDADES DE TRANSPORTE (PORT FIEL AL MATLAB)
+# PROPIEDADES DE TRANSPORTE
 # -----------------------------------------------------------------------------
-def propiedades_mezcla_matlab(T, pmj):
+# Orden de especies en pmj y en las correlaciones:
+#   H2, CH4, C2H2, C2H4, C2H6, C3H6, C3H8, H2O, C4H6
+def propiedades_puras(T):
+    """Viscosidad [Pa.s] y conductividad [W/m.K] de cada especie pura (polinomios cúbicos en T)."""
     amuj = np.array([1.7611, 1.2603, -13.0846, -8.5954, -0.4813, -12.6908, -9.1536, 22.8211, 10.2673]) * 1e-7
     bmuj = np.array([3.4165, 4.3804, 4.3901, 4.3062, 3.4380, 3.8471, 3.5910, 1.7387, 2.6820]) * 1e-8
     cmuj = np.array([-1.8368, -2.4322, -1.8922, -2.0448, -0.90981, -1.7939, -1.8324, 3.2465, 4.0929]) * 1e-11
     dmuj = np.array([5.1147, 7.0981, 4.5670, 5.3453, 1.1542, 4.7431, 5.4096, -14.334, -0.016194]) * 1e-15
-
-    muj = amuj + bmuj * T + cmuj * T**2 + dmuj * T**3
-    muj = np.maximum(muj, 1e-12)
+    muj = np.maximum(amuj + bmuj * T + cmuj * T**2 + dmuj * T**3, 1e-12)
 
     alangj = np.array([8.0990, -1.869, -17.600, -17.600, -31.74, -7.584, 1.8580, 7.341, -28.440]) * 1e-3
     blangj = np.array([66.8900, 8.727, 12.000, 12.000, 22.01, 6.101, -0.4698, -1.013, 12.550]) * 1e-5
     clangj = np.array([-0.4158, 11.790, 3.335, 3.335, -19.23, 9.966, 21.7700, 18.010, 7.286]) * 1e-8
     dlangj = np.array([15.6200, -3.614, -1.366, -1.366, 16.64, -3.840, -8.4090, -9.100, -5.109]) * 1e-11
+    lambj = np.maximum(alangj + blangj * T + clangj * T**2 + dlangj * T**3, 1e-12)
+    return muj, lambj
 
-    lambj = alangj + blangj * T + clangj * T**2 + dlangj * T**3
-    lambj = np.maximum(lambj, 1e-12)
 
-    # Reproducción fiel del comportamiento MATLAB
-    n = 9
+def propiedades_mezcla(T, xj, pmj):
+    """
+    Viscosidad y conductividad de la mezcla con la regla de Wilke (Mason-Saxena
+    para la conductividad), ponderada con las fracciones molares xj.
 
-    yij_last = np.zeros((n, n))
-    for i in range(n):
-        yij = np.zeros((n, n))
-        for j in range(n):
-            yij[i, j] = (
-                (1.0 + (muj[i] / muj[j])**0.5 * (pmj[j] / pmj[i])**0.25)**2 /
-                (8.0 * (1.0 + pmj[i] / pmj[j]))**0.5
-            )
-        yij_last = yij.copy()
+    Corrige la versión anterior, que usaba solo la fila del agua, no usaba
+    fracciones molares y daba una viscosidad ~20 veces mayor a la real.
+    """
+    muj, lambj = propiedades_puras(T)
+    xj = np.asarray(xj, dtype=float)
+    xj = xj / max(xj.sum(), 1e-20)
+    mi, mj = np.meshgrid(muj, muj, indexing="ij")
+    Mi, Mj = np.meshgrid(pmj, pmj, indexing="ij")
+    phi = (1.0 + (mi / mj)**0.5 * (Mj / Mi)**0.25)**2 / (8.0 * (1.0 + Mi / Mj))**0.5
+    den = phi @ xj
+    mum = float(np.sum(xj * muj / den))
+    lamb_mix = float(np.sum(xj * lambj / den))
+    return max(mum, 1e-12), max(lamb_mix, 1e-12)
 
-    denominador = np.zeros(n)
-    for i in range(n):
-        denominador[i] = 0.0
-        for j in range(n):
-            denominador[i] += yij_last[j, i] * yij_last[i, j]
 
-    i = n - 1
-    mum = yij_last[i, :] * muj[i] / np.maximum(denominador[i], 1e-20)
-    mum = float(np.sum(mum))
+def fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O):
+    """Flujos molares reordenados como pmj: H2, CH4, C2H2, C2H4, C2H6, C3H6, C3H8, H2O, C4H6."""
+    return np.array([FH2, FCH4, FC2H2, FC2H4, FC2H6, FC3H6, FC3H8, FH2O, FC4H6], dtype=float)
 
-    yij_last = np.zeros((n, n))
-    for i in range(n):
-        yij = np.zeros((n, n))
-        for j in range(n):
-            yij[i, j] = (
-                (1.0 + (lambj[i] / lambj[j])**0.5 * (pmj[j] / pmj[i])**0.25)**2 /
-                (8.0 * (1.0 + pmj[i] / pmj[j]))**0.5
-            )
-        yij_last = yij.copy()
 
-    denominador = np.zeros(n)
-    for i in range(n):
-        denominador[i] = 0.0
-        for j in range(n):
-            denominador[i] += yij_last[j, i] * yij_last[i, j]
+def diametro_efectivo(FC, e, c):
+    """
+    Diámetro interno libre de coque [m] = d - 2*espesor.
+    espesor [mm] = 24*3600*12*FC*dias/(pi*L*d*rho_coque), como en el MATLAB (Anexo F).
+    La versión anterior usaba (1 - 2e-3*espesor_mm)*d, que subestima ~9 veces el estrechamiento.
+    """
+    espesor_mm = 24.0 * 3600.0 * 12.0 * FC * e["dt"] / (math.pi * e["L"] * e["d"] * c["DensiC"])
+    return max(e["d"] - 2e-3 * espesor_mm, 1e-3), espesor_mm
 
-    i = n - 1
-    lamb_mix = yij_last[i, :] * lambj[i] / np.maximum(denominador[i], 1e-20)
-    lamb_mix = float(np.sum(lamb_mix))
 
-    mum = max(mum, 1e-12)
-    lamb_mix = max(lamb_mix, 1e-12)
-    return mum, lamb_mix
+def temperatura_pared(T, qz, d_eff, Re, Pr, mum, lamb_mix, e, c):
+    """
+    Temperatura de piel externa [K] (solo salida informativa; no entra al balance de energía).
+    hg usa la conductividad del gas (antes usaba la del tubo).
+    """
+    Nu = 0.023 * Re**0.8 * Pr**(1.0 / 3.0) * (e["muC2H6"] / mum)**0.14
+    hg = Nu * lamb_mix / d_eff
+    lanc = (0.973 + 0.00634 * (T - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
+    L = e["L"]
+    R1 = 1.0 / (hg * math.pi * d_eff * L)
+    R2 = math.log(e["d"] / d_eff) / (2.0 * math.pi * lanc * L)
+    R3 = math.log(e["de"] / e["d"]) / (2.0 * math.pi * c["lant"] * L)
+    # Calor por unidad de longitud = qz * pi * d_eff (flux sobre la superficie interna)
+    return T + qz * math.pi * d_eff * L * (R1 + R2 + R3)
 
 # -----------------------------------------------------------------------------
 # SISTEMA DE ECUACIONES (CORE PROTEGIDO)
@@ -404,7 +450,7 @@ def sistem_pirop(z, y, c, e):
             (1.0 - ((F0_eth - FC2H6) / F0_eth)) * P
         ) / (
             c["R"] * T * (
-                1.0 + ((e["FeV"] / 18.15) / suma_1_9) + ((F0_eth - FC2H6) / F0_eth)
+                1.0 + ((e["FeV"] / PM_H2O) / suma_1_9) + ((F0_eth - FC2H6) / F0_eth)
             )
         )
     )
@@ -434,7 +480,7 @@ def sistem_pirop(z, y, c, e):
     IcpdtC3H8 = c["R"] * (1.213*T + 28.785e-3/2*T**2 - 8.824e-6/3*T**3) - 1.2984e4
     IcpdtCH4  = c["R"] * (1.702*T + 9.081e-3/2*T**2 - 2.164e-6/3*T**3) - 7.4104e3
     IcpdtC3H6 = c["R"] * (1.637*T + 22.706e-3/2*T**2 - 6.915e-6/3*T**3) - 1.1931e4
-    IcpdtC2H2 = c["R"] * (6.132*T + 1.952e-3/2*T**2 + 1.299e5*T**(-1)) - 7.395e5
+    IcpdtC2H2 = c["R"] * (6.132*T + 1.952e-3/2*T**2 + 1.299e5*T**(-1)) - 1.9538e4  # antes 7.395e5 (error heredado)
     IcpdtC4H6 = c["R"] * (2.734*T + 26.786e-3/2*T**2 - 8.882e-6/3*T**3) - 1.6011e4
     IcpdtC    = c["R"] * (1.771*T + 0.771e-3/2*T**2 + 0.867e5*T**(-1)) - 7.0913e3
     IcpdtH2O  = c["R"] * (3.47*(T-e["Tin"]) + 1.450e-3/2*(T**2-e["Tin"]**2) - 0.121e5*(T**(-1)-e["Tin"]**(-1)))
@@ -473,52 +519,24 @@ def sistem_pirop(z, y, c, e):
 
     PM = (
         FC2H6*30.07 + FC2H4*28.05 + FH2*2.0 + FC3H8*44.1 + FCH4*16.04 +
-        FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*18.15
+        FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*PM_H2O
     ) / (1000.0 * FT)
 
     dens_gas = P * PM / (c["R"] * T)
 
-    coke_term = 24.0 * 3600.0 * 12.0 * y[8] * e["dt"] / (math.pi * 90.41 * e["d"] * c["DensiC"])
-    diam_factor = (1.0 - 2e-3 * coke_term)
-    d_eff = max(diam_factor * e["d"], 1e-8)
+    d_eff, _ = diametro_efectivo(FC, e, c)
 
     vel_gas = (4.0 * FT * PM) / (math.pi * (d_eff**2) * dens_gas)
 
-    mum, lamb_mix = propiedades_mezcla_matlab(T, c["pmj"])
-    c["lang"] = lamb_mix
+    xj = fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O)
+    mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
 
     Re = d_eff * dens_gas * vel_gas / mum
 
-    if (
-        z <= 8.79 or
-        (9.594 <= z <= 17.794) or
-        (18.597 <= z <= 26.797) or
-        (27.601 <= z <= 35.801) or
-        (36.604 <= z <= 44.804) or
-        (45.608 <= z <= 53.808) or
-        (54.611 <= z <= 62.811) or
-        (63.615 <= z <= 71.815) or
-        (72.618 <= z <= 80.818) or
-        (81.622 <= z <= 90.41)
-    ):
-        Fr = (0.092 * Re**(-0.2)) / d_eff
-    else:
-        Fr = (0.092 * Re**(-0.2)) / d_eff + 0.8244
-
-    Pr = Cpprom * mum / c["lang"]
-    Nu = 0.023 * Re**0.8 * Pr**(1.0 / 3.0) * (e["muC2H6"] / mum)**0.14
-    hg = Nu * c["lant"] / d_eff
-
-    c["lanc"] = (0.973 + 0.00634 * (T - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
-
-    R1 = 1.0 / (hg * math.pi * d_eff * 90.41)
-    R2 = math.log(e["d"] / d_eff) / (2.0 * math.pi * c["lanc"] * 90.41)
-    R3 = math.log(e["de"] / e["d"]) / (2.0 * math.pi * c["lant"] * 90.41)
-
-    Tp = T + (c["qz"] * math.pi * d_eff * 90.41 * (R1 + R2 + R3))
-    Q = (Tp - T) / (90.41 * e["de"] * math.pi * (R1 + R2 + R3))
-
-    sum_dydz = np.sum(dydz[0:10])  # fiel al MATLAB
+    # Fricción: Fanning en tramos rectos + término de curvas (Nekrasov) en las U.
+    Fr = (0.092 * Re**(-0.2)) / d_eff
+    if en_curva(z):
+        Fr += c["Fr_curva"]
 
     A = math.pi * d_eff**2 / 4.0
 
@@ -533,10 +551,14 @@ def sistem_pirop(z, y, c, e):
     dydz[8] = math.pi * d_eff * r9 / 12.0
     dydz[9] = 0.0
 
-    dydz[10] = (
-        Q * math.pi * d_eff + A * (-suma_rdH)
-    ) / suma_FTCp
+    # Balance de energía: calor por unidad de longitud = qz * pi * d (flux sobre la
+    # superficie interna, igual que el MATLAB de la tesis). La versión anterior usaba
+    # Q = qz*d/de, que aplicaba 13 % menos calor.
+    dydz[10] = (c["qz"] * math.pi * d_eff + A * (-suma_rdH)) / suma_FTCp
 
+    # Cantidad de movimiento (Froment-Bischoff). sum_dydz se calcula DESPUÉS de los
+    # balances de masa; antes valía 0 y se perdía el término d(1/M)/dz.
+    sum_dydz = np.sum(dydz[0:10])
     denom = ((1.0 / (P * PM)) - (P / (c["R"] * T * (dens_gas * vel_gas)**2)))
     dydz[11] = (
         ((4.0 * sum_dydz) / (math.pi * d_eff**2 * dens_gas * vel_gas) + (((1.0 / T) * dydz[10] + Fr) / PM))
@@ -555,8 +577,13 @@ def resolver_reactor_core(entradas_usuario):
     e = condiciones_entrada(c, entradas_usuario)
     y0 = condiciones_estadoinicial(e)
 
-    zf = 90.41
+    zf = e["L"]
     z_eval = np.linspace(0.0, zf, 500)
+
+    # Evento: la presión cae por debajo de 0.3 bar (bloqueo hidráulico)
+    def colapso_presion(z, y):
+        return y[11] - 3.0e4
+    colapso_presion.terminal = True
 
     print("Iniciando integración...")
     sol = solve_ivp(
@@ -567,9 +594,18 @@ def resolver_reactor_core(entradas_usuario):
         t_eval=z_eval,
         rtol=1e-6,
         atol=1e-9,
-        max_step=0.5
+        max_step=0.5,
+        events=colapso_presion,
     )
 
+    z_fin = sol.t[-1] if sol.t.size else 0.0
+    if sol.status == 1 or (not sol.success and z_fin < zf):
+        z_alcanzado = sol.t_events[0][0] if sol.t_events and len(sol.t_events[0]) else z_fin
+        raise RuntimeError(
+            f"La presión colapsa a z = {z_alcanzado:.1f} m de {zf:.1f} m (bloqueo hidráulico). "
+            "Revise la presión de entrada, el flujo o los días de operación: con muchos días, "
+            "el modelo de coque (tasa constante, espesor promedio) estrecha demasiado el tubo."
+        )
     if not sol.success:
         raise RuntimeError(f"Falló la integración: {sol.message}")
 
@@ -606,16 +642,15 @@ def construir_resultados(z, y, e, c):
         FT = max(FC2H6 + FC2H4 + FH2 + FC3H8 + FCH4 + FC3H6 + FC2H2 + FC4H6 + FC + FH2O, 1e-20)
         PM = (
             FC2H6*30.07 + FC2H4*28.05 + FH2*2.0 + FC3H8*44.1 + FCH4*16.04 +
-            FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*18.15
+            FC3H6*42.08 + FC2H2*26.04 + FC4H6*54.09 + FC*12.0 + FH2O*PM_H2O
         ) / (1000.0 * FT)
         dens_gas = P * PM / (c["R"] * T)
 
-        coke_term = 24.0 * 3600.0 * 12.0 * FC * e["dt"] / (math.pi * 90.41 * e["d"] * c["DensiC"])
-        diam_factor = (1.0 - 2e-3 * coke_term)
-        d_eff = max(diam_factor * e["d"], 1e-8)
+        d_eff, _ = diametro_efectivo(FC, e, c)
         vel_gas = (4.0 * FT * PM) / (math.pi * (d_eff**2) * dens_gas)
 
-        mum, lamb_mix = propiedades_mezcla_matlab(T, c["pmj"])
+        xj = fracciones_para_propiedades(FC2H6, FC2H4, FH2, FC3H8, FCH4, FC3H6, FC2H2, FC4H6, FH2O)
+        mum, lamb_mix = propiedades_mezcla(T, xj, c["pmj"])
         Re = d_eff * dens_gas * vel_gas / mum
         Cpprom = (
             FC2H6 * (c["R"] * (1.131 + 19.225e-3 * T - 5.561e-6 * T**2)) +
@@ -628,15 +663,10 @@ def construir_resultados(z, y, e, c):
             FC4H6 * (c["R"] * (2.734 + 26.786e-3 * T - 8.882e-6 * T**2)) +
             FH2O  * (c["R"] * (3.47 + 1.450e-3 * T + 0.121e5 * T**(-2))) +
             FC    * (c["R"] * (1.771 + 0.771e-3 * T - 0.867e5 * T**(-2)))
-        ) / FT
-        Pr = Cpprom * mum / max(lamb_mix, 1e-20)
-        Nu = 0.023 * Re**0.8 * Pr**(1.0 / 3.0) * (e["muC2H6"] / mum)**0.14
-        hg = Nu * c["lant"] / d_eff
-        lanc = (0.973 + 0.00634 * (T - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
-        R1 = 1.0 / (hg * math.pi * d_eff * 90.41)
-        R2 = math.log(e["d"] / d_eff) / (2.0 * math.pi * lanc * 90.41)
-        R3 = math.log(e["de"] / e["d"]) / (2.0 * math.pi * c["lant"] * 90.41)
-        Tp = T + (c["qz"] * math.pi * d_eff * 90.41 * (R1 + R2 + R3))
+        ) / FT                      # J/mol.K
+        Cp_masico = Cpprom / PM     # J/kg.K (Pr requiere Cp por unidad de masa)
+        Pr = Cp_masico * mum / max(lamb_mix, 1e-20)
+        Tp = temperatura_pared(T, c["qz"], d_eff, Re, Pr, mum, lamb_mix, e, c)
         tp_vals.append(Tp)
 
     df["Tp_K"] = tp_vals
@@ -652,7 +682,7 @@ def construir_resultados(z, y, e, c):
     df["Acetileno_lb_h"]  = mols_to_lbh(df["FC2H2"], 26.04)
     df["Butadieno_lb_h"]  = mols_to_lbh(df["FC4H6"], 54.09)
     df["Coque_lb_h"]      = mols_to_lbh(df["FC"], 12.00)
-    df["Agua_lb_h"]       = mols_to_lbh(df["FH2O"], 18.15)
+    df["Agua_lb_h"]       = mols_to_lbh(df["FH2O"], PM_H2O)
 
     df["Etano_vv_pct"]      = 100.0 * df["FC2H6"] / safe_pos(FT)
     df["Etileno_vv_pct"]    = 100.0 * df["FC2H4"] / safe_pos(FT)
@@ -670,7 +700,7 @@ def construir_resultados(z, y, e, c):
     df["P_psi"] = Pa_to_psi(df["P_Pa"])
     df["z_ft"] = df["z_m"] * M_TO_FT
 
-    df["Coke_mm"] = 24.0 * 3600.0 * 12.0 * df["FC"] * e["dt"] / (math.pi * 90.41 * 0.108 * 1600.0)
+    df["Coke_mm"] = 24.0 * 3600.0 * 12.0 * df["FC"] * e["dt"] / (math.pi * e["L"] * e["d"] * c["DensiC"])
     df["Coke_g_s"] = 12.0 * df["FC"]
     df["Coke_g_m2_h"] = (3600.0 / (math.pi * e["d"] * e["L"])) * 12.0 * df["FC"]
 
@@ -698,7 +728,7 @@ def construir_balance_masa_extremos(df):
         ("Acetileno",  "FC2H2", 26.04),
         ("Butadieno",  "FC4H6", 54.09),
         ("Coque",      "FC",    12.00),
-        ("Agua",       "FH2O",  18.15),
+        ("Agua",       "FH2O",  PM_H2O),
     ]
 
     fila_in = df.iloc[0]
@@ -933,7 +963,7 @@ def exportar_excel(df, balance_df, entradas_usuario):
 
     resumen_entradas = pd.DataFrame({
         "Variable": list(entradas_usuario.keys()),
-        "Valor": list(entradas_usuario.values())
+        "Valor": [str(v) if isinstance(v, dict) else v for v in entradas_usuario.values()]
     })
 
     with pd.ExcelWriter("ResultsPiro_python_ingles.xlsx", engine="openpyxl") as writer:
@@ -981,4 +1011,4 @@ def Pirolisis_Etano_MaximizarH2():
     return df, balance_df
 
 if __name__ == "__main__":
-    df_resultados, balance_masa = Pirolisis_Etano_MaximizarH2()
+    df_resultados, balance_masa = Pirolisis_Etano_MaximizarH2()
