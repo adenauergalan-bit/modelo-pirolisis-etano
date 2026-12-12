@@ -11,6 +11,7 @@ from motor_reactor import (
     Pa_to_psi,
 )
 from ciclo import simular_ciclo
+import azufre
 
 
 st.set_page_config(
@@ -219,6 +220,24 @@ with st.sidebar:
         suma_pct = sum(composicion_pct.values())
         st.caption(f"Suma: {suma_pct:.3f} % (se normaliza a 100 %)")
 
+    with st.expander("Azufrados y DMDS (provisional)"):
+        st.caption(
+            "Valores por defecto = supuestos de literatura, no datos de planta. "
+            "El DMDS cambia el coque solo si se indica la dosis de referencia "
+            "(la dosis de planta con la que se calibró el coque)."
+        )
+        dmds_ppm = st.number_input("DMDS inyectado [ppm masa sobre la carga]", min_value=0.0,
+                                   max_value=500.0, value=0.0, step=5.0, format="%.1f")
+        usar_ref = st.checkbox("Aplicar efecto del DMDS sobre el coque y el CO", value=False)
+        dmds_ref = st.number_input("Dosis de referencia de la calibración [ppm masa]", min_value=0.0,
+                                   max_value=500.0, value=20.0, step=5.0, format="%.1f",
+                                   disabled=not usar_ref)
+        azufrados_carga = {}
+        for clave, valor in azufre.CARGA_AZUFRADOS_DEFECTO_PPMMOL.items():
+            azufrados_carga[clave] = st.number_input(
+                f"{clave} en la carga [ppm mol]", min_value=0.0, max_value=5000.0,
+                value=float(valor), step=0.5, format="%.2f", key=f"s_{clave}")
+
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
     st.header("Ciclo de corrida")
@@ -246,6 +265,9 @@ if correr:
         "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
         "rugosidad_mm": rugosidad_mm,
+        "dmds_ppm": dmds_ppm,
+        "dmds_ppm_referencia": dmds_ref if usar_ref else None,
+        "azufrados_carga_ppmmol": azufrados_carga,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
 
@@ -267,6 +289,16 @@ if correr:
         c4.metric("Presión final [psi]", f"{df['P_psi'].iloc[-1]:.2f}")
         c5.metric("H₂ final [lb/h]", f"{df['Hidrogeno_lb_h'].iloc[-1]:.2f}")
         c6.metric("Etileno final [lb/h]", f"{df['Etileno_lb_h'].iloc[-1]:.2f}")
+
+        st.subheader("Azufrados en el efluente (estimación provisional)")
+        res_s = azufre.resumen_desde_modelo(df, e, entradas_usuario)
+        st.dataframe(azufre.tabla_azufre(res_s), use_container_width=True)
+        cs1, cs2, cs3 = st.columns(3)
+        cs1.metric("Azufre que entra [g/h]", f"{res_s['S_total_entrada_g_h']:.1f}")
+        cs2.metric("Factor de coque por DMDS", f"{res_s['factor_coque']:.2f}")
+        cs3.metric("CO estimado [% mol]", f"{res_s['CO_estimado_pctmol']:.3f}")
+        st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "
+                   "Reemplazar con cromatografías de planta.")
 
         st.subheader("Balance de masa en extremos")
         st.dataframe(balance_df, use_container_width=True)
@@ -303,6 +335,9 @@ elif correr_ciclo:
         "dias_operacion": 0.0,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
         "rugosidad_mm": rugosidad_mm,
+        "dmds_ppm": dmds_ppm,
+        "dmds_ppm_referencia": dmds_ref if usar_ref else None,
+        "azufrados_carga_ppmmol": azufrados_carga,
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
     try:
