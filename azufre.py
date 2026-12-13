@@ -64,7 +64,8 @@ ESPECIES_SALIDA = ["H2S", "COS", "CS2", "CH3SH", "C2H5SH", "Tiofeno"]
 
 # Dosis de DMDS equivalente estimada en planta (ago-sep 2022): el gas de pirólisis a la
 # salida de la T-4100 trae ~125 ppm masa de S (130 ppm masa de H2S); la carga aporta ~1.5.
-# => ~180 ppm masa de DMDS sobre la carga de hidrocarburo. PROVISIONAL: confirmar con el
+# => ~180 ppm masa de DMDS sobre la carga de hidrocarburo (operación típica: 2 hornos en servicio
+# con la misma dosis y 1 en stand by, cuyo vapor condensa en el quench). PROVISIONAL: confirmar con el
 # caudal real de inyección (parte del H2S puede quedar en el agua de quench).
 DMDS_PPM_PLANTA_ESTIMADO = 180.0
 

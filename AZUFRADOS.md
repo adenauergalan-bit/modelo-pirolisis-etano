@@ -99,3 +99,5 @@ Con los valores por defecto la ventana segura queda en 30 a 58 ppm de DMDS. La r
 ### Escala: un serpentín frente al horno y la T-4100
 
 El modelo simula **un serpentín** (la cuarta parte de un horno). Las comparaciones con planta y los límites están en **concentración** (ppm), que no depende del número de serpentines ni de hornos mientras todos reciban la misma dosis por unidad de carga. Los flujos de azufre (g/h) se muestran por serpentín y por horno (×4), y la dosis en kg/h se convierte sobre la carga del horno (4 × la carga del serpentín). Si a la T-4100 llegan hornos con dosis distintas, o sin DMDS (por ejemplo en decoking), la concentración allí es el promedio ponderado por flujo y la dosis equivalente de ~180 ppm debe corregirse.
+
+Operación típica (Adena, dic. 2026): **2 hornos en servicio y 1 en stand by** alimentando la T-4100. El vapor del horno en stand by condensa en el quench y no diluye el gas seco, así que los ~180 ppm equivalentes valen para cada horno en servicio si los dos reciben la misma dosis. Si solo uno tuviera inyección, su dosis sería del orden de 360 ppm.
