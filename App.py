@@ -151,7 +151,8 @@ with st.sidebar:
     )
 
     FeH_lb_h = st.number_input(
-        "Flujo másico de carga [lb/h]",
+        "Flujo másico de carga por serpentín (coil) [lb/h]",
+        help="El modelo simula UN serpentín. Cada horno tiene 4 en paralelo.",
         min_value=1.0,
         max_value=1000000.0,
         value=4471.0,
@@ -335,9 +336,11 @@ if correr:
 
         st.subheader("Azufrados en el efluente (estimación provisional)")
         res_s = azufre.resumen_desde_modelo(df, e, entradas_usuario)
-        st.dataframe(azufre.tabla_azufre(res_s), use_container_width=True)
+        st.dataframe(azufre.tabla_azufre(res_s, n_serpentines=4), use_container_width=True)
+        st.caption("Las concentraciones (ppm) no dependen del número de serpentines u hornos si todos reciben la misma dosis por unidad de carga; los flujos (g/h) sí.")
         cs1, cs2, cs3 = st.columns(3)
-        cs1.metric("Azufre que entra [g/h]", f"{res_s['S_total_entrada_g_h']:.1f}")
+        cs1.metric("Azufre que entra por horno [g/h]", f"{4.0 * res_s['S_total_entrada_g_h']:.0f}",
+                   help=f"{res_s['S_total_entrada_g_h']:.1f} g/h por serpentín × 4 serpentines")
         cs2.metric("Factor de coque por DMDS", f"{res_s['factor_coque']:.2f}")
         cs3.metric("CO estimado [ppm mol]", f"{res_s['CO_estimado_ppmmol']:.0f}")
         st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "

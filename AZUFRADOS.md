@@ -95,3 +95,7 @@ Criterio: la dosis recomendada es la menor que mantiene pasivado el serpentín c
 El efluente del modelo (salida de la T-4100) se lleva a la entrada del R-4100A con un factor de concentración de 1.97 (medido / modelo en 2022). El tiofeno de la carga pasa el horno casi sin cambio y no se controla con la dosis: si la carga sola supera el límite, la app lo avisa aparte.
 
 Con los valores por defecto la ventana segura queda en 30 a 58 ppm de DMDS. La recomendada es 36 ppm, frente a los ~180 ppm equivalentes estimados en 2022. El límite superior lo fija el CS2 + tiofeno que llega al R-4100A. Todos los criterios se pueden cambiar en la app y se afinarán con datos de planta (caudal real, cromatografías, duración de corridas).
+
+### Escala: un serpentín frente al horno y la T-4100
+
+El modelo simula **un serpentín** (la cuarta parte de un horno). Las comparaciones con planta y los límites están en **concentración** (ppm), que no depende del número de serpentines ni de hornos mientras todos reciban la misma dosis por unidad de carga. Los flujos de azufre (g/h) se muestran por serpentín y por horno (×4), y la dosis en kg/h se convierte sobre la carga del horno (4 × la carga del serpentín). Si a la T-4100 llegan hornos con dosis distintas, o sin DMDS (por ejemplo en decoking), la concentración allí es el promedio ponderado por flujo y la dosis equivalente de ~180 ppm debe corregirse.

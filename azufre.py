@@ -160,8 +160,8 @@ def balance_azufre(FeH_g_s, PM_carga_g_mol, F_salida_mol_s, azufrados_carga_ppmm
     }
 
 
-def tabla_azufre(resultado):
-    """DataFrame legible del balance (ppm mol en gas seco y g/h de S por especie)."""
+def tabla_azufre(resultado, n_serpentines=4):
+    """DataFrame legible del balance (ppm en gas seco; g/h de S por serpentín y por horno)."""
     import pandas as pd
     filas = []
     for k in ESPECIES_SALIDA:
@@ -170,7 +170,8 @@ def tabla_azufre(resultado):
             "Especie": k,
             "Efluente ppm mol (gas seco)": resultado["salida_ppmmol"][k],
             "Efluente ppm masa (gas seco)": resultado["salida_ppmmasa"][k],
-            "Azufre g/h": mol * ATOMOS_S.get(k, 1) * 32.06 * 3600.0,
+            "Azufre g/h por serpentín": mol * ATOMOS_S.get(k, 1) * 32.06 * 3600.0,
+            "Azufre g/h por horno": n_serpentines * mol * ATOMOS_S.get(k, 1) * 32.06 * 3600.0,
         })
     return pd.DataFrame(filas)
 
