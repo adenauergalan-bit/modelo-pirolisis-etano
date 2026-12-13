@@ -375,3 +375,154 @@ def dosis_optima_desde_modelo(df, e, entradas_usuario, criterios=None):
     return dosis_optima(e["FeH"], PM_carga, F_seco, masa_seca,
                         entradas_usuario.get("azufrados_carga_ppmmol"), criterios,
                         entradas_usuario.get("dmds_ppm"))
+
+
+# -----------------------------------------------------------------------------
+# PERFILES A LO LARGO DEL SERPENTÍN  —  cinética simplificada (provisional)
+# -----------------------------------------------------------------------------
+# El balance de arriba solo da la salida. Para ver cómo evolucionan el DMDS y los azufrados en z
+# se usa un esquema global de dos pasos, de primer orden (las especies están a nivel de ppm y no
+# afectan la cinética principal), integrado sobre el perfil T(z) y el tiempo de residencia del
+# modelo:
+#   1) DMDS -> 2 CH3SH            k1 = A1·exp(-Ea1/RT)
+#      Ajuste a las constantes de primer orden medidas por Vandeputte, Reyniers y Marin (UGent)
+#      a 600-700 K y 0.1 bar (8.1e-4 s-1 a 600 K, 0.18 s-1 a 700 K). Extrapolado a T de horno.
+#   2) CH3SH -> H2S (+ C2H5SH, CS2, tiofeno en la proporción medida a la salida de la T-4100)
+#      k2 = A2·exp(-Ea2/RT); Ea2 supuesto 250 kJ/mol (ruptura C-S asistida por radicales);
+#      A2 se ajusta para que a la salida quede el 0.9 % del S del DMDS como CH3SH (planta 2022).
+# Los azufrados de la carga siguen la misma "historia térmica" que el paso 2: su conversión en z
+# es 1-(1-X_salida)^(I(z)/I(L)), con I = ∫k2 dt, y X_salida tomado de DESTINO_S.
+A1_DMDS = 2.1e13      # s-1
+EA1_DMDS = 188.6e3    # J/mol
+EA2_CH3SH = 250.0e3   # J/mol (supuesto)
+R_GAS = 8.314
+
+
+def _tiempo_residencia(df, e):
+    """Tiempo acumulado de residencia [s] a lo largo del serpentín."""
+    cols = ["FC2H6", "FC2H4", "FH2", "FC3H8", "FCH4", "FC3H6", "FC2H2", "FC4H6", "FC", "FH2O"]
+    FT = df[cols].sum(axis=1).to_numpy()
+    T = df["T_K"].to_numpy()
+    P = df["P_Pa"].to_numpy()
+    z = df["z_m"].to_numpy()
+    d_int = e["d"] * (1.0 - df["Reduccion_diam_pct"].to_numpy() / 100.0) if "Reduccion_diam_pct" in df else e["d"]
+    A = math.pi * np.asarray(d_int) ** 2 / 4.0
+    v = FT * R_GAS * T / (P * A)
+    inv_v = 1.0 / np.maximum(v, 1e-9)
+    t = np.concatenate([[0.0], np.cumsum(0.5 * (inv_v[1:] + inv_v[:-1]) * np.diff(z))])
+    return t, v
+
+
+def _integral_k(t, T, A, Ea):
+    k = A * np.exp(-Ea / (R_GAS * T))
+    return np.concatenate([[0.0], np.cumsum(0.5 * (k[1:] + k[:-1]) * np.diff(t))])
+
+
+def _dmds_dos_pasos(t, T, A2):
+    """Fracciones de S del DMDS como DMDS, CH3SH y convertido por el paso 2, en cada punto."""
+    k1 = A1_DMDS * np.exp(-EA1_DMDS / (R_GAS * T))
+    k2 = A2 * np.exp(-EA2_CH3SH / (R_GAS * T))
+    x_d, x_m, x_c = [1.0], [0.0], [0.0]
+    for i in range(1, len(t)):
+        dt = t[i] - t[i - 1]
+        a, b = 0.5 * (k1[i] + k1[i - 1]), 0.5 * (k2[i] + k2[i - 1])
+        d_new = x_d[-1] * math.exp(-a * dt)
+        formado = x_d[-1] - d_new
+        # CH3SH: implícito en el paso (estable con pasos largos)
+        m_new = (x_m[-1] + formado) * math.exp(-b * dt)
+        x_c.append(x_c[-1] + (x_m[-1] + formado - m_new))
+        x_d.append(d_new)
+        x_m.append(m_new)
+    return np.array(x_d), np.array(x_m), np.array(x_c)
+
+
+def ajustar_A2(t, T, fraccion_CH3SH_salida=None):
+    """A2 tal que a la salida quede la fracción medida de S del DMDS como CH3SH."""
+    from scipy.optimize import brentq
+    objetivo = DESTINO_S["DMDS"]["CH3SH"] if fraccion_CH3SH_salida is None else fraccion_CH3SH_salida
+    f = lambda logA: _dmds_dos_pasos(t, T, 10.0 ** logA)[1][-1] - objetivo
+    return 10.0 ** brentq(f, 5.0, 25.0)
+
+
+def perfiles_azufre(df, e, entradas_usuario):
+    """
+    Perfiles a lo largo de z de DMDS y azufrados (ppm mol en gas seco, sin vapor).
+    Devuelve (DataFrame, info) con columnas z_m, t_ms y una por especie.
+    """
+    import pandas as pd
+    t, v = _tiempo_residencia(df, e)
+    T = df["T_K"].to_numpy()
+    A2 = ajustar_A2(t, T)
+    x_d, x_m, x_c = _dmds_dos_pasos(t, T, A2)
+    I2 = _integral_k(t, T, A2, EA2_CH3SH)
+    prog = I2 / max(I2[-1], 1e-30)
+
+    carga = dict(CARGA_AZUFRADOS_DEFECTO_PPMMOL)
+    if entradas_usuario.get("azufrados_carga_ppmmol"):
+        carga.update(entradas_usuario["azufrados_carga_ppmmol"])
+    F_carga = sum(e["FM" + k] for k in ["C2H6", "C2H4", "H2", "C3H8", "CH4", "C3H6", "C2H2", "C4H6"])
+    FeH = e["FeH"]
+    dmds_ppm = entradas_usuario.get("dmds_ppm", 0.0) or 0.0
+
+    seco = ["FC2H6", "FC2H4", "FH2", "FC3H8", "FCH4", "FC3H6", "FC2H2", "FC4H6"]
+    F_seco = df[seco].sum(axis=1).to_numpy()
+
+    n = len(t)
+    S = {k: np.zeros(n) for k in ESPECIES_SALIDA + ["DMDS", "DEDS"]}   # mol/s de átomos de S
+
+    # DMDS
+    S_dmds = dmds_ppm * 1e-6 * FeH / PM_DMDS * 2.0
+    S["DMDS"] += S_dmds * x_d
+    S["CH3SH"] += S_dmds * x_m
+    dest = DESTINO_S["DMDS"]
+    resto = 1.0 - dest["CH3SH"]
+    for prod in ["H2S", "C2H5SH", "CS2", "Tiofeno"]:
+        S[prod] += S_dmds * x_c * dest.get(prod, 0.0) / resto
+
+    # Azufrados de la carga: conversión con la historia térmica del paso 2
+    for esp, ppm in carga.items():
+        if esp not in DESTINO_S or esp == "DMDS":
+            continue
+        S0 = ppm * 1e-6 * F_carga * ATOMOS_S[esp]
+        sin_reaccionar = DESTINO_S[esp].get(esp, 0.0)
+        frac_rest = (sin_reaccionar ** prog) if sin_reaccionar > 0 else (1.0 - prog)
+        if esp in S:
+            S[esp] += S0 * frac_rest
+        convertido = 1.0 - frac_rest
+        otros = {p: f for p, f in DESTINO_S[esp].items() if p != esp}
+        tot = sum(otros.values())
+        for prod, f in otros.items():
+            S[prod] += S0 * convertido * f / max(tot, 1e-30)
+
+    out = pd.DataFrame({"z_m": df["z_m"].to_numpy(), "t_ms": 1000.0 * t})
+    for k in ["DMDS", "DEDS"] + ESPECIES_SALIDA:
+        mol = S[k] / ATOMOS_S.get(k, 1)
+        out[k] = 1e6 * mol / np.maximum(F_seco, 1e-20)
+    k1 = A1_DMDS * np.exp(-EA1_DMDS / (R_GAS * T))
+    i99 = int(np.argmax(x_d < 0.01)) if (x_d < 0.01).any() else None
+    info = {"A2": A2, "tiempo_residencia_ms": 1000.0 * t[-1],
+            "z_DMDS_99pct_m": float(df["z_m"].iloc[i99]) if i99 is not None else None,
+            "T_DMDS_99pct_K": float(T[i99]) if i99 is not None else None,
+            "k1_entrada_s": float(k1[0])}
+    return out, info
+
+
+def fig_perfiles_azufre(perf, info=None):
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(7, 4.2))
+    estilos = {"DMDS": "-", "H2S": "-", "CH3SH": "--", "C2H5SH": "--", "CS2": ":", "Tiofeno": ":", "COS": "-."}
+    for k, ls in estilos.items():
+        y = perf[k].to_numpy()
+        if y.max() > 1e-4:
+            ax.plot(perf["z_m"], np.maximum(y, 1e-4), ls, label=k, lw=1.8)
+    ax.set_yscale("log")
+    ax.set_ylim(1e-3, None)
+    ax.set_xlabel("Longitud del serpentín z [m]")
+    ax.set_ylabel("ppm mol en gas seco")
+    ax.set_title("DMDS y azufrados a lo largo del serpentín (provisional)")
+    ax.grid(True, which="both", alpha=0.3)
+    ax.legend(ncol=4, fontsize=8)
+    if info and info.get("z_DMDS_99pct_m") is not None:
+        ax.axvline(info["z_DMDS_99pct_m"], color="gray", lw=0.8)
+    fig.tight_layout()
+    return fig

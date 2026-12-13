@@ -346,6 +346,18 @@ if correr:
         st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "
                    "Reemplazar con cromatografías de planta.")
 
+        st.subheader("DMDS y azufrados a lo largo del serpentín (provisional)")
+        try:
+            perf_s, info_s = azufre.perfiles_azufre(df, e, entradas_usuario)
+            st.pyplot(azufre.fig_perfiles_azufre(perf_s, info_s), clear_figure=True)
+            if info_s["z_DMDS_99pct_m"] is not None:
+                st.caption(f"El DMDS se descompone al 99 % en los primeros {info_s['z_DMDS_99pct_m']:.1f} m "
+                           f"(~{info_s['T_DMDS_99pct_K'] - 273.15:.0f} °C). Esquema global de dos pasos: "
+                           "DMDS → CH3SH (cinética medida UGent) y CH3SH → H2S y menores (ajustado a planta 2022). "
+                           "Ver AZUFRADOS.md.")
+        except Exception as ex_s:
+            st.info(f"No se pudieron calcular los perfiles de azufrados: {ex_s}")
+
         st.subheader("Dosificación de DMDS: real vs óptima y segura (provisional)")
         opt = azufre.dosis_optima_desde_modelo(df, e, entradas_usuario, criterios_dosis)
         carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
