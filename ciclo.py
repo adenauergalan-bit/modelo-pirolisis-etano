@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 import motor_reactor as m
+import reciclo as rec
 
 
 def _resolver(entradas, qz, Pin, perfil, n_puntos=200):
@@ -94,14 +95,15 @@ def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0):
     return estado["qz"], Pin, estado["sol"], estado["c"], estado["e"]
 
 
-def _indicadores(dia, qz, Pin, sol, c, e):
+def _indicadores(dia, qz, Pin, sol, c, e, recuperacion=1.0):
     df = m.construir_resultados(sol.t, sol.y, e, c)
+    ini = df.iloc[0]
     fin = df.iloc[-1]
     F0_C2H6 = e["XC2H6"] * e["FeH"] / 30.07
     F0_C2H4 = e["XC2H4"] * e["FeH"] / 28.05
     conv = (F0_C2H6 - fin["FC2H6"]) / F0_C2H6
     sel = (fin["FC2H4"] - F0_C2H4) / max(F0_C2H6 - fin["FC2H6"], 1e-12)
-    return {
+    fila = {
         "Dia": dia,
         "qz_W_m2": qz,
         "Calor_MW_serpentin": qz * math.pi * e["d"] * e["L"] / 1e6,
@@ -115,19 +117,66 @@ def _indicadores(dia, qz, Pin, sol, c, e):
         "Conversion_pct": 100.0 * conv,
         "Selectividad_C2H4_pct": 100.0 * sel,
         "Etileno_lb_h": fin["Etileno_lb_h"],
-    }, df
+        "Carga_HC_lb_h": e["FeH"] * 3600.0 / m.G_PER_LB,
+    }
+    b = rec.balance_reciclo(ini["Etano_lb_h"], fin["Etano_lb_h"], ini["Etileno_lb_h"],
+                            fin["Etileno_lb_h"], recuperacion)
+    fila.update({
+        "Etano_entrada_lb_h": b["Etano_combinado_lb_h"],
+        "Etano_salida_lb_h": fin["Etano_lb_h"],
+        "Etano_fresco_lb_h": b["Etano_fresco_lb_h"],
+        "Etano_reciclo_lb_h": b["Etano_reciclo_lb_h"],
+        "Etano_perdido_lb_h": b["Etano_perdido_lb_h"],
+        "Relacion_reciclo_fresco": b["Relacion_reciclo_fresco"],
+        "Pasos_promedio": b["Pasos_promedio"],
+        "Pasos_99_9_pct": b["Pasos_99_9_pct"],
+        "Etileno_neto_lb_h": b["Etileno_neto_lb_h"],
+        "Rendimiento_global_pct": 100.0 * b["Rendimiento_global_masa"],
+    })
+    return fila, df
+
+
+def _fraccion_etano(entradas):
+    comp = entradas.get("composicion_carga") or m.COMPOSICION_CARGA_DEFECTO
+    tot = sum(comp.values())
+    return comp["C2H6"] / tot
+
+
+def _ajustar_carga(entradas, etano_fresco_lb_h, conversion, recuperacion):
+    """Fija la carga combinada al horno que corresponde a la carga fresca y la conversión dadas.
+    Mantiene la relación vapor/hidrocarburo."""
+    etano_comb = rec.carga_combinada_desde_fresca(etano_fresco_lb_h, conversion, recuperacion)
+    FeH = etano_comb / _fraccion_etano(entradas)
+    relacion_vapor = entradas["FeV_lb_h"] / entradas["FeH_lb_h"]
+    nuevas = dict(entradas)
+    nuevas["FeH_lb_h"] = FeH
+    nuevas["FeV_lb_h"] = FeH * relacion_vapor
+    return nuevas
 
 
 def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_max=150.0,
                   T_piel_max_K=m.T_PIEL_MAX_K, delta_Pin_max_Pa=m.DELTA_PIN_MAX_PA,
-                  verbose=False):
+                  etano_fresco_lb_h=None, recuperacion_reciclo=1.0, verbose=False):
     """
     Simula el ciclo de corrida de un serpentín manteniendo la COT y la presión de salida.
+
+    Carga al horno:
+    - etano_fresco_lb_h = None: FeH_lb_h de 'entradas' es la carga COMBINADA (fresca +
+      reciclo, la que mide el DCS) y se mantiene constante. El reciclo y la carga fresca
+      equivalentes se calculan en cada paso.
+    - etano_fresco_lb_h dado (por serpentín): se mantiene la carga fresca y la carga
+      combinada se ajusta a la conversión, FeH = fresca / (1 - r(1 - X)) / fracción de
+      etano. En el día 0 se itera hasta cerrar el lazo; después se usa la conversión del
+      paso anterior (cambia despacio). La relación vapor/hidrocarburo se mantiene.
+
+    recuperacion_reciclo: fracción del etano no convertido que vuelve al horno.
 
     Devuelve (tabla_diaria, resumen) donde resumen incluye el día estimado de fin de
     corrida y el criterio que lo determinó.
     """
     COT_K = m.F_to_K(COT_F)
+    if etano_fresco_lb_h is not None:
+        entradas = _ajustar_carga(entradas, etano_fresco_lb_h, 0.6, recuperacion_reciclo)
     qz = m.qz_btu_h_ft2_to_w_m2(entradas.get("qz_BTU_h_ft2", 20000.0))
     Pin = Pout_Pa + 1.0e5
     perfil = None
@@ -138,7 +187,18 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
 
     while dia <= dias_max + 1e-9:
         qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
-        fila, _ = _indicadores(dia, qz, Pin, sol, c, e)
+        fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
+        if etano_fresco_lb_h is not None and not filas:
+            # Día 0: cerrar el lazo de reciclo (sustitución sucesiva sobre la carga combinada)
+            for _ in range(8):
+                nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, fila["Conversion_pct"] / 100.0,
+                                        recuperacion_reciclo)
+                cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
+                entradas = nuevas
+                qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
+                fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
+                if cambio < 2e-3:
+                    break
         filas.append(fila)
         if Pin_inicio is None:
             Pin_inicio = Pin
@@ -158,6 +218,12 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         rc = m.tasa_coque_perfil(sol.t, sol.y, e, c)
         perfil = m.avanzar_espesor(perfil, sol.t, rc, paso_dias, c)
         dia += paso_dias
+        if etano_fresco_lb_h is not None:
+            # Conversión esperada en el próximo paso: extrapolación lineal de los dos últimos
+            X = fila["Conversion_pct"] / 100.0
+            if len(filas) >= 2:
+                X += X - filas[-2]["Conversion_pct"] / 100.0
+            entradas = _ajustar_carga(entradas, etano_fresco_lb_h, X, recuperacion_reciclo)
 
     tabla = pd.DataFrame(filas)
     tabla["Delta_Pin_psi"] = (tabla["Pin_Pa"] - Pin_inicio) / 6894.757293168361
@@ -182,5 +248,7 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         "COT_K": COT_K,
         "Pout_Pa": Pout_Pa,
         "Pin_inicio_Pa": Pin_inicio,
+        "modo_carga": "fresca fija" if etano_fresco_lb_h is not None else "combinada fija",
+        "recuperacion_reciclo": recuperacion_reciclo,
     }
     return tabla, resumen

@@ -12,6 +12,7 @@ from motor_reactor import (
 )
 from ciclo import simular_ciclo
 import azufre
+import gas_combustible as gc
 
 
 st.set_page_config(
@@ -259,6 +260,48 @@ with st.sidebar:
                                 value=3.0, step=1.0, format="%.0f")
     dias_max = st.number_input("Días máximos a simular", min_value=10.0, max_value=365.0,
                                value=150.0, step=10.0, format="%.0f")
+
+    with st.expander("Reciclo de etano y gas combustible"):
+        n_serp = st.number_input("Serpentines por horno", min_value=1, max_value=16,
+                                 value=gc.SERPENTINES_POR_HORNO, step=1,
+                                 help="La carga de arriba es por serpentín. Consumos y costos se dan por horno.")
+        modo_carga = st.radio(
+            "Carga al horno durante la corrida",
+            ["Carga combinada fija (la del DCS)", "Carga fresca fija (el reciclo crece si baja la conversión)"],
+            help="Combinada fija: el flujo al horno (fresco + reciclo) es el de arriba. "
+                 "Fresca fija: la carga combinada se ajusta = fresca / (1 − r(1 − X)).")
+        etano_fresco_horno = st.number_input(
+            "Etano fresco por horno [lb/h] (solo modo carga fresca)", min_value=100.0, max_value=200000.0,
+            value=9600.0, step=100.0, format="%.0f",
+            disabled=modo_carga.startswith("Carga combinada"))
+        recuperacion = st.number_input(
+            "Etano no convertido que vuelve al horno [%]", min_value=0.0, max_value=100.0, value=100.0,
+            step=0.5, format="%.1f", help="El resto se pierde en gas combustible o en el producto.") / 100.0
+        precio_gas = st.number_input("Precio del gas [USD/MMBtu PCI]", min_value=0.0, max_value=100.0,
+                                     value=float(gc.PARAMETROS_DEFECTO["precio_gas_USD_MMBtu"]),
+                                     step=0.25, format="%.2f", help="SUPUESTO: reemplazar con el precio de planta.")
+        base_O2 = st.radio("Base del O2 medido en humos", ["húmeda", "seca"], horizontal=True)
+        O2_real = st.number_input("O2 medido en humos [% mol]", min_value=0.2, max_value=10.0,
+                                  value=float(gc.PARAMETROS_DEFECTO["O2_humos_pct"]), step=0.1, format="%.2f")
+        O2_opt = st.number_input("O2 óptimo para la línea base [% mol]", min_value=0.2, max_value=10.0,
+                                 value=float(gc.PARAMETROS_DEFECTO["O2_optimo_pct"]), step=0.1, format="%.2f")
+        T_puente = st.number_input("Temperatura de humos al tope de la cámara [°F]", min_value=1400.0,
+                                   max_value=2600.0, value=gc.T_PUENTE_DISENO_F, step=10.0, format="%.0f",
+                                   help="Diseño KTI 2080 °F. Al acoplar la zona radiante saldrá del modelo.")
+        T_aire = st.number_input("Temperatura del aire de combustión [°F]", min_value=0.0, max_value=800.0,
+                                 value=float(gc.PARAMETROS_DEFECTO["T_aire_F"]), step=5.0, format="%.0f")
+        perdida = st.number_input("Pérdida por paredes de la cámara [% del PCI]", min_value=0.0, max_value=10.0,
+                                  value=100.0 * gc.PERDIDA_PAREDES_DEFECTO, step=0.5, format="%.1f") / 100.0
+        e_sep = st.number_input("Energía de separación del reciclo [MMBtu/t de etano reciclado]",
+                                min_value=0.0, max_value=50.0, value=0.0, step=0.5, format="%.2f",
+                                help="Torres y refrigeración por etano reciclado extra. 0 = no se contabiliza.")
+        st.caption("Gas combustible [% mol] (diseño KTI por defecto)")
+        gas_comp = {}
+        for clave in ["CH4", "H2", "C2H6", "C2H4", "C3H8", "C3H6", "C4H10", "CO", "H2S", "CO2", "N2", "O2"]:
+            gas_comp[clave] = st.number_input(f"{clave} en el gas [% mol]", min_value=0.0, max_value=100.0,
+                                              value=float(gc.GAS_DISENO_KTI.get(clave, 0.0)), step=0.1,
+                                              format="%.2f", key=f"gas_{clave}")
+
     correr_ciclo = st.button("▶ Simular ciclo hasta decoking", use_container_width=True)
 
 if correr:
@@ -353,7 +396,18 @@ elif correr_ciclo:
                 Pout_Pa=psi_to_Pa(Pout_psia),
                 paso_dias=paso_dias,
                 dias_max=dias_max,
+                etano_fresco_lb_h=(None if modo_carga.startswith("Carga combinada")
+                                   else etano_fresco_horno / n_serp),
+                recuperacion_reciclo=recuperacion,
             )
+            param_gas = {
+                "gas_combustible": gas_comp, "O2_humos_pct": O2_real, "O2_optimo_pct": O2_opt,
+                "base_O2": "seca" if base_O2 == "seca" else "humeda", "T_puente_F": T_puente,
+                "T_aire_F": T_aire, "perdida_paredes": perdida, "precio_gas_USD_MMBtu": precio_gas,
+                "serpentines_por_horno": n_serp, "recuperacion_reciclo": recuperacion,
+                "energia_separacion_MMBtu_t_reciclo": e_sep,
+            }
+            tabla, res_gas = gc.costo_ciclo(tabla, param_gas, dia_fin=resumen["dia_fin_corrida"])
 
         st.subheader("Resultado del ciclo")
         c1, c2, c3 = st.columns(3)
@@ -390,6 +444,46 @@ elif correr_ciclo:
             ax.grid(True, alpha=0.25)
             ax.legend()
             st.pyplot(fig, clear_figure=True)
+
+        st.subheader("Reciclo de etano (por horno)")
+        r1, r2, r3, r4 = st.columns(4)
+        r1.metric("Carga combinada / fresca", f"{tabla['Etano_entrada_lb_h'].iloc[0] / tabla['Etano_fresco_lb_h'].iloc[0]:.2f}"
+                  f" → {tabla['Etano_entrada_lb_h'].iloc[-1] / tabla['Etano_fresco_lb_h'].iloc[-1]:.2f}")
+        r2.metric("Pasos promedio por molécula", f"{tabla['Pasos_promedio'].iloc[0]:.2f} → {tabla['Pasos_promedio'].iloc[-1]:.2f}")
+        r3.metric("Pasos para convertir el 99,9 %", f"{tabla['Pasos_99_9_pct'].iloc[0]:.1f} → {tabla['Pasos_99_9_pct'].iloc[-1]:.1f}")
+        r4.metric("Etileno neto [t/d]", f"{tabla['Etileno_neto_t_d'].iloc[0]:.1f} → {tabla['Etileno_neto_t_d'].iloc[-1]:.1f}")
+        st.caption("Pasos promedio = 1/(1 − r(1 − X)). Los 7-16 pasos de la tesis corresponden a convertir "
+                   "el 99,9-99,9999 % del etano fresco: (1 − X)ⁿ.")
+
+        st.subheader("Gas combustible y costo (por horno)")
+        g1, g2, g3, g4 = st.columns(4)
+        g1.metric("Eficiencia radiante real / óptima [%]",
+                  f"{res_gas['eficiencia_radiante_real_pct']:.1f} / {res_gas['eficiencia_radiante_optima_pct']:.1f}")
+        g2.metric("Línea base [MMBtu/t etileno]", f"{res_gas['linea_base_MMBtu_t']:.2f}")
+        g3.metric("Costo del gas en la corrida [USD]", f"{res_gas['costo_gas_total_USD']:,.0f}")
+        g4.metric("Sobrecosto sobre la línea base [USD]", f"{res_gas['costo_exceso_total_USD']:,.0f}")
+        desglose = pd.DataFrame({
+            "Causa": list(res_gas["exceso_por_causa_MMBtu"].keys()),
+            "MMBtu en la corrida": list(res_gas["exceso_por_causa_MMBtu"].values()),
+            "USD en la corrida": list(res_gas["exceso_por_causa_USD"].values()),
+        })
+        st.dataframe(desglose.round(1), use_container_width=True)
+        st.caption("Línea base provisional: día 0 de la corrida (tubos limpios) con el O2 óptimo. Al acoplar "
+                   "la zona radiante se reemplaza por el consumo teórico optimizado. El efecto del coque sobre "
+                   "la eficiencia radiante queda en 0 hasta ese acople; hoy el coque entra por la caída de "
+                   "conversión (más presión → menos conversión → más reciclo).")
+        causas_cols = ["Exceso_O2_MMBtu_h", "Coque_eficiencia_MMBtu_h", "Menor_conversion_MMBtu_h",
+                       "Separacion_reciclo_MMBtu_h"]
+        fig, ax = plt.subplots(figsize=(10, 4.5))
+        ax.stackplot(tabla["Dia"], [tabla[c].clip(lower=0) for c in causas_cols],
+                     labels=["Exceso de O2", "Coque (eficiencia)", "Menor conversión / más reciclo",
+                             "Separación del reciclo"], alpha=0.8)
+        ax.set_title("Gas quemado por encima de la línea base", fontweight="bold")
+        ax.set_xlabel("Días de corrida")
+        ax.set_ylabel("MMBtu/h (PCI) por horno")
+        ax.grid(True, alpha=0.25)
+        ax.legend(loc="upper left")
+        st.pyplot(fig, clear_figure=True)
 
         st.dataframe(tabla, use_container_width=True)
         st.download_button(
