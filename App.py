@@ -1,7 +1,16 @@
+import importlib
 import io
 import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
+
+# Streamlit Cloud vuelve a ejecutar App.py tras cada push, pero puede dejar en memoria la
+# versión anterior de los módulos del modelo. Eso dio "simular_ciclo() got an unexpected
+# keyword argument" tras el PR 6. Se recargan en orden de dependencia en cada ejecución
+# (cuesta milisegundos).
+import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo
+for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo):
+    importlib.reload(_modulo)
 
 from motor_reactor import (
     resolver_reactor_core,
