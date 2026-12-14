@@ -133,6 +133,9 @@ def _indicadores(dia, qz, Pin, sol, c, e, recuperacion=1.0):
         "Etileno_neto_lb_h": b["Etileno_neto_lb_h"],
         "Rendimiento_global_pct": 100.0 * b["Rendimiento_global_masa"],
     })
+    # Producción neta (salida − entrada) del resto de componentes, para la economía
+    for nombre in ["Hidrogeno", "Metano", "Propileno", "Acetileno", "Butadieno", "Propano", "Coque"]:
+        fila[f"Neto_{nombre}_lb_h"] = fin[f"{nombre}_lb_h"] - ini[f"{nombre}_lb_h"]
     return fila, df
 
 

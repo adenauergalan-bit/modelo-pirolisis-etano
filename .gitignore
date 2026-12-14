@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# Precios de planta: solo locales, no se publican
+precios_locales.json

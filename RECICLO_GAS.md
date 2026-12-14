@@ -84,3 +84,22 @@ presión (misma COT, más presión, menos conversión). Ese efecto del coque apa
 - O2 óptimo de la línea base: 1,5 % húmedo (supuesto).
 - Pérdida por paredes 1,5 % y humedad del aire 2 % (ajustadas para reproducir el 40,2 % de KTI).
 - 4 serpentines por horno.
+
+## Precios y margen (`economia.py`)
+
+Los precios son entradas de la app (sección "Precios de carga, productos y gas"). El
+repositorio solo trae valores de EJEMPLO genéricos en USD. Para usar los precios de
+planta sin publicarlos, cree `precios_locales.json` junto a `App.py` (está en
+`.gitignore`):
+
+```json
+{"moneda": "...", "gas_por_MMBtu": 0, "por_tonelada": {"Etano": 0, "Etileno": 0, "Propileno": 0}}
+```
+
+Si la moneda del archivo no es USD, los precios de ejemplo que falten quedan en 0 para
+no mezclar monedas.
+
+Margen por día y por horno = valor de productos netos (salida − entrada) − etano fresco
+− gas combustible. El etano no convertido no se cobra ni se vende: vuelve por reciclo.
+H2 y CH4 sin precio propio se valoran como combustible (precio del gas × PCI); el
+acetileno, como etileno (se hidrogena en el R-4100A).
