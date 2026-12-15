@@ -90,3 +90,53 @@ r2 = fb.acoplar_serpentin(ent, g=g, COT_F=1553, reparto_quemadores=reparto)
 - Acoplar la zona convectiva (bancos HTCC, HPSS, BFW y precalentador) para cerrar el balance
   hasta la chimenea y dejar la COT como entrada.
 - Llevar el acople al ciclo de corrida (coque) y a la app.
+
+# Zona convectiva y horno completo
+
+Módulos: `convectiva.py` (bancos) y `horno.py` (lazo radiante + convectiva).
+
+## Bancos (planos KTI PD 36277-501 a 504 y hoja de proceso de la convectiva)
+
+De abajo hacia arriba, en el sentido de los humos:
+
+| Banco | Tubo | Filas × tubos | Pasos | Flujo del proceso |
+|---|---|---|---|---|
+| HTCC (etano + vapor) | 4" Sch 40 desnudo | 10 × 4 (2 filas de choque) | 4 | contracorriente |
+| HPSS (vapor AP) | 3" Sch 80 desnudo | 10 × 6 | 3 | contracorriente |
+| BFW (agua de caldera) | 2" Sch 40, aletas segmentadas 4/in | 4 × 10 | 2 | equicorriente |
+| PRE (precalentador de etano) | 2" Sch 40, aletas segmentadas 4/in | 4 × 10 | 5 | contracorriente |
+
+Método: una fila = un nodo; lado humos con Zukauskas (desnudo) o ESCOA (aletado, con
+eficiencia de aleta) más radiación de gas (WSGG); filas de choque con la radiación de la
+cámara por la garganta (factor directo de Hottel); lado proceso con Dittus-Boelter; vapor y
+agua con tablas de vapor (400-600 psia). `FACTOR_H_KTI` y `EPS_CHOQUE_KTI` se ajustaron para
+reproducir los duties de la hoja KTI.
+
+## Validación (diseño KTI por celda)
+
+| | Modelo | KTI |
+|---|---|---|
+| HTCC / HPSS / BFW / PRE, duty | 12,49 / 7,64 / 8,40 / 3,91 MMBtu/h | 12,48 / 7,63 / 8,39 / 3,91 |
+| Humos a la salida de cada banco | 1504 / 1134 / 712 / 507 °F | 1490 / 1103 / 673 / 468 °F |
+| Salidas de proceso | crossover 1188, vapor 930, BFW 486 (11 % vapor), etano 535 °F | 1184, 932, 486 (11 %), 532 °F |
+| Horno completo (`simular_horno`, COT 1553 °F) | crossover 1198 °F; fuego 71,1 MMBtu/h; eficiencia radiante 40,4 %, global 87,2 %; chimenea 517 °F | 1184 °F; 69,38; 40,2 %; 86,9 %; 468 °F |
+
+Los humos salen de cada banco 15-40 °F más calientes que en la hoja KTI (Cp de humos y
+pérdidas distintas); la eficiencia global cuadra.
+
+## Uso
+
+```python
+import motor_reactor as m, horno
+ent = m.obtener_entradas_usuario()
+ent.update(FeH_lb_h=17884 / 4, FeV_lb_h=0.4 * 17884 / 4, dias_operacion=0)   # por serpentín
+r = horno.simular_horno(ent, COT_F=1553, T_etano_F=149, m_BFW_lb_h=28534, T_BFW_F=289,
+                        m_HPSS_lb_h=27679, P_tambor_psig=584, exceso_aire=0.15)
+r["T_crossover_F"], r["eficiencia_global"], r["T_chimenea_F"]
+```
+
+## Pendiente de la convectiva
+
+- Validar con temperaturas de humos entre bancos de la planta (falta confirmar qué tags miden
+  humos y cuáles proceso).
+- Caída de presión del lado proceso y de humos; tiro y damper (chimenea compartida).
