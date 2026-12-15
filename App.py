@@ -8,8 +8,8 @@ import matplotlib.pyplot as plt
 # versión anterior de los módulos del modelo. Eso dio "simular_ciclo() got an unexpected
 # keyword argument" tras el PR 6. Se recargan en orden de dependencia en cada ejecución
 # (cuesta milisegundos).
-import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo
-for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo):
+import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe
+for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe):
     importlib.reload(_modulo)
 
 from motor_reactor import (
@@ -239,23 +239,34 @@ with st.sidebar:
             "El DMDS cambia el coque solo si se indica la dosis de referencia "
             "(la dosis de planta con la que se calibró el coque)."
         )
-        unidad_dmds = st.radio("Dosificación real de DMDS en", ["ppm masa sobre la carga", "kg/h por horno (4 serpentines)"],
-                               horizontal=True)
-        if unidad_dmds.startswith("kg/h"):
-            carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+        unidad_dmds = st.radio("Dosificación real de DMDS en",
+                               ["L/h por horno (planta)", "kg/h por horno", "ppm masa sobre la carga"],
+                               horizontal=True,
+                               help="El reporte de turno da el DMDS en L/h por horno. Se reparte por igual "
+                                    "entre los 4 serpentines.")
+        carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+        densidad_dmds = st.number_input("Densidad del DMDS [kg/L]", min_value=0.8, max_value=1.3,
+                                        value=float(azufre.DENSIDAD_DMDS_KG_L), step=0.005, format="%.4f",
+                                        help="DMDS puro a 20 °C: 1,0625 kg/L.")
+        if unidad_dmds.startswith("L/h"):
+            dmds_L_h = st.number_input("DMDS inyectado por horno [L/h]", min_value=0.0, max_value=200.0,
+                                       value=1.0, step=0.05, format="%.2f")
+            dmds_kg_h = dmds_L_h * densidad_dmds
+            dmds_ppm = azufre.dmds_kg_h_a_ppm(dmds_kg_h, carga_horno_kg_h)
+        elif unidad_dmds.startswith("kg/h"):
             dmds_kg_h = st.number_input("DMDS inyectado por horno [kg/h]", min_value=0.0, max_value=200.0,
                                         value=round(azufre.dmds_ppm_a_kg_h(azufre.DMDS_PPM_PLANTA_ESTIMADO,
                                                                             carga_horno_kg_h), 2),
-                                        step=0.1, format="%.2f",
-                                        help="Se reparte por igual entre los 4 serpentines del horno.")
+                                        step=0.1, format="%.2f")
             dmds_ppm = azufre.dmds_kg_h_a_ppm(dmds_kg_h, carga_horno_kg_h)
-            st.caption(f"Equivale a {dmds_ppm:.1f} ppm masa sobre {carga_horno_kg_h:,.0f} kg/h de carga del horno.")
         else:
             dmds_ppm = st.number_input("DMDS inyectado [ppm masa sobre la carga]", min_value=0.0,
                                        max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
-                                       format="%.1f",
-                                       help="~180 ppm = dosis equivalente estimada del H2S medido a la salida "
-                                            "de la T-4100 (ago-sep 2022). Confirmar con el caudal real.")
+                                       format="%.1f")
+            dmds_kg_h = azufre.dmds_ppm_a_kg_h(dmds_ppm, carga_horno_kg_h)
+        dmds_L_h = dmds_kg_h / densidad_dmds
+        st.caption(f"{dmds_L_h:.2f} L/h = {dmds_kg_h:.2f} kg/h = {dmds_ppm:.1f} ppm masa sobre "
+                   f"{carga_horno_kg_h:,.0f} kg/h de carga del horno.")
         usar_ref = st.checkbox("Aplicar efecto del DMDS sobre el coque y el CO", value=False)
         dmds_ref = st.number_input("Dosis de referencia de la calibración [ppm masa]", min_value=0.0,
                                    max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
@@ -449,13 +460,17 @@ if correr:
         carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
         rec = opt["dosis_recomendada_ppm"]
         cd1, cd2, cd3 = st.columns(3)
-        cd1.metric("Dosis real [ppm masa]", f"{dmds_ppm:.1f}",
-                   help=f"{azufre.dmds_ppm_a_kg_h(dmds_ppm, carga_horno_kg_h):.2f} kg/h por horno")
+        cd1.metric("Dosis real [L/h por horno]", f"{dmds_L_h:.2f}",
+                   help=f"{dmds_ppm:.1f} ppm masa; {dmds_kg_h:.2f} kg/h por horno")
         if rec is not None:
-            cd2.metric("Dosis recomendada [ppm masa]", f"{rec:.1f}", delta=f"{rec - dmds_ppm:+.1f}",
+            rec_L_h = azufre.dmds_ppm_a_kg_h(rec, carga_horno_kg_h) / densidad_dmds
+            cd2.metric("Dosis recomendada [L/h por horno]", f"{rec_L_h:.2f}", delta=f"{rec_L_h - dmds_L_h:+.2f}",
                        delta_color="off",
-                       help=f"{azufre.dmds_ppm_a_kg_h(rec, carga_horno_kg_h):.2f} kg/h por horno")
-            cd3.metric("Ventana segura [ppm masa]", f"{opt['dosis_min_ppm']:.0f} – {opt['dosis_max_ppm']:.0f}")
+                       help=f"{rec:.1f} ppm masa; {azufre.dmds_ppm_a_kg_h(rec, carga_horno_kg_h):.2f} kg/h por horno")
+            L_min = azufre.dmds_ppm_a_kg_h(opt['dosis_min_ppm'], carga_horno_kg_h) / densidad_dmds
+            L_max = azufre.dmds_ppm_a_kg_h(opt['dosis_max_ppm'], carga_horno_kg_h) / densidad_dmds
+            cd3.metric("Ventana segura [L/h por horno]", f"{L_min:.2f} – {L_max:.2f}",
+                       help=f"{opt['dosis_min_ppm']:.0f} – {opt['dosis_max_ppm']:.0f} ppm masa")
             st.caption(f"Límite superior fijado por: {opt['restriccion_max']}. "
                        f"Dosis real {'dentro' if opt['real_dentro_ventana'] else 'FUERA'} de la ventana. "
                        f"Factor de coque de la recomendada frente a la real: "
@@ -472,17 +487,46 @@ if correr:
                               "CO entrada R-4100A [ppm mol]": ev["CO_ppmmol"]})
             st.dataframe(pd.DataFrame(filas), use_container_width=True)
         else:
-            cd2.metric("Dosis recomendada [ppm masa]", "sin ventana")
+            cd2.metric("Dosis recomendada [L/h por horno]", "sin ventana")
         for aviso in opt["avisos"]:
             st.warning(aviso)
 
         st.subheader("Balance de masa en extremos")
         st.dataframe(balance_df, use_container_width=True)
 
+        st.subheader("Informe completo de la operación del horno")
+        try:
+            comb_kw = dict(gas_combustible=gas_comp, O2_humos_pct=O2_real,
+                           base_O2="seca" if base_O2 == "seca" else "humeda",
+                           T_puente_F=T_puente, T_aire_F=T_aire, perdida_paredes=perdida)
+            inf_bytes, inf = informe.informe_operacion_excel(
+                df, e, c, entradas_usuario, n_serpentines=4, combustion_kw=comb_kw,
+                azufre_tabla=azufre.tabla_azufre(res_s, n_serpentines=4), dosis=opt,
+                dmds_L_h=dmds_L_h, densidad_dmds=densidad_dmds)
+            ci1, ci2, ci3 = st.columns(3)
+            dp_tot = inf["caida_presion_resumen"].loc[0, "psi"]
+            ci1.metric("Caída de presión del serpentín [psi]", f"{dp_tot:.2f}")
+            if inf["camara"] is not None:
+                ci2.metric("Fuego requerido [MMBtu/h PCI]", f"{inf['camara'].loc[2, 'Valor']:.1f}")
+                ci3.metric("Gas combustible estimado [lb/h]", f"{inf['camara'].loc[5, 'Valor']:,.0f}")
+            cierre_e = inf["balance_energia"].iloc[-1]["% del calor absorbido"]
+            st.caption(f"Cierre del balance de energía del serpentín: {cierre_e:+.2f} % del calor absorbido. "
+                       "El fuego usa el O2, el gas combustible y la temperatura de humos de la sección "
+                       "'Reciclo de etano y gas combustible'.")
+            st.download_button(
+                label="⬇ Descargar informe completo de la operación (Excel)",
+                data=inf_bytes,
+                file_name="Informe_Operacion_Horno.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
+        except Exception as ex_inf:
+            st.warning(f"No se pudo armar el informe completo: {ex_inf}")
+
         st.download_button(
-            label="⬇ Descargar resultados en Excel",
+            label="⬇ Descargar perfiles en Excel",
             data=excel_bytes,
-            file_name="Informe_Pirolisis_Etano.xlsx",
+            file_name="Perfiles_Pirolisis_Etano.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True
         )

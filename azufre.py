@@ -44,6 +44,7 @@ ATOMOS_S = {"H2S": 1, "COS": 1, "CS2": 2, "CH3SH": 1, "C2H5SH": 1, "DEDS": 2, "T
 PM_S = {"H2S": 34.08, "COS": 60.07, "CS2": 76.14, "CH3SH": 48.11, "C2H5SH": 62.13,
         "DEDS": 122.25, "Tiofeno": 84.14, "DMDS": 94.20}
 PM_DMDS = 94.20   # CH3-S-S-CH3
+DENSIDAD_DMDS_KG_L = 1.0625   # DMDS puro a 20 °C (la planta lo reporta en L/h por horno)
 
 # Destino del azufre en el serpentín (fracción de átomos de S que sale como cada especie).
 # DMDS: calibrado con 6 muestras del gas de pirólisis a la salida de la T-4100 (ago-sep 2022):
