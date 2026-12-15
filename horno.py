@@ -80,4 +80,6 @@ def simular_horno(entradas, COT_F, T_etano_F=149.0, T_vapor_dil_F=None, m_BFW_lb
     return dict(radiante=rad, convectiva=conv, T_crossover_F=Tx, Q_fuego_W=Q_f,
                 eficiencia_radiante=Q_rad / Q_f, eficiencia_global=(Q_rad + Q_conv) / Q_f,
                 T_chimenea_F=cv.K_a_F(conv["T_chimenea_K"]), T_vapor_dil_F=T_vapor_dil_F,
-                historia=historia)
+                historia=historia, m_humos_kg_s=m_humos, combustion=comb, procesos=procesos,
+                P_tambor_psia=P_psia, T_BFW_F=T_BFW_F, m_BFW_lb_h=m_BFW_lb_h, m_HPSS_lb_h=m_HPSS_lb_h,
+                kw_convectiva=kw_convectiva)

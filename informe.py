@@ -178,8 +178,13 @@ def caida_presion(df):
 
 
 def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=None,
-                            azufre_tabla=None, dosis=None, dmds_L_h=None, densidad_dmds=None):
-    """Devuelve los bytes de un Excel con el informe completo de la operación del horno."""
+                            azufre_tabla=None, dosis=None, dmds_L_h=None, densidad_dmds=None,
+                            convectiva_vapor=None):
+    """Devuelve los bytes de un Excel con el informe completo de la operación del horno.
+
+    convectiva_vapor: opcional, dict con las tablas de vapor.eficiencia_bancos ("bancos",
+    "resumen") y de vapor.balance_vapor ("vapor"); agrega las hojas Convectiva y Balance de vapor.
+    """
     n = n_serpentines
     bm, cierres = balance_masa(df, n)
     be, camara = balance_energia(df, e, c, n, combustion_kw)
@@ -218,6 +223,17 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
     if dosis is not None and dosis.get("dosis_recomendada_ppm") is not None and densidad_dmds:
         kg_h = dosis["dosis_recomendada_ppm"] * 1e-6 * FeH * n * 0.45359237
         res.append(("DMDS recomendado por horno", kg_h / densidad_dmds, "L/h"))
+    if convectiva_vapor is not None:
+        rv = convectiva_vapor["resumen"].set_index("Concepto")["Valor"]
+        vv = convectiva_vapor["vapor"].set_index("Concepto")["Valor"]
+        res += [("Horno completo: eficiencia convectiva (% del fuego)", float(rv["Eficiencia convectiva (% del fuego)"]), "%"),
+                ("Horno completo: eficiencia global", float(rv["Eficiencia global"]), "%"),
+                ("Horno completo: temperatura de chimenea", float(rv["Temperatura de chimenea"]), "°F"),
+                ("Vapor HP teórico", float(vv["Vapor HP teórico"]), "lb/h")]
+        for k, u in [("Vapor medido / teórico", "%"), ("  como % del BFW medido", "%")]:
+            if k in vv:
+                nombre = "Cierre de masa del tambor (BFW − vapor)" if k.startswith("  ") else k
+                res.append((nombre, float(vv[k]), u))
     resumen = pd.DataFrame(res, columns=["Variable", "Valor", "Unidad"])
     entradas_tab = pd.DataFrame([{"Entrada": k, "Valor": str(v)} for k, v in entradas.items()])
     cols_perfil = ["z_m", "T_F", "Tp_F", "P_psi", "Conversion_etano_pct", "Coke_mm",
@@ -236,6 +252,11 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
             camara.to_excel(w, sheet_name="Balance de energía", index=False, startrow=len(be) + 3)
         dp_res.to_excel(w, sheet_name="Caída de presión", index=False)
         dp.to_excel(w, sheet_name="Caída de presión", index=False, startrow=len(dp_res) + 3)
+        if convectiva_vapor is not None:
+            convectiva_vapor["resumen"].to_excel(w, sheet_name="Convectiva", index=False)
+            convectiva_vapor["bancos"].to_excel(w, sheet_name="Convectiva", index=False,
+                                                startrow=len(convectiva_vapor["resumen"]) + 3)
+            convectiva_vapor["vapor"].to_excel(w, sheet_name="Balance de vapor", index=False)
         perfiles.to_excel(w, sheet_name="Perfiles", index=False)
         if azufre_tabla is not None:
             azufre_tabla.to_excel(w, sheet_name="Azufre-DMDS", index=False)
