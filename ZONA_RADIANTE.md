@@ -61,10 +61,40 @@ porque cada nivel de quemadores sigue en su zona; con 18 niveles la eficiencia v
 Diferencias conocidas:
 - La piel máxima limpia da 1746 °F frente a 1885 °F calculados por KTI (KTI usa otro
   coeficiente interno y un margen de diseño); y la conversión del modelo con la COT de diseño
-  es mayor que el 60 % de KTI (cinética, ver AJUSTE_K5.md).
+  es mayor que el 60 % de KTI (ver "Sobreconversión y k1" abajo).
 - La temperatura máxima del gas es más alta que en el artículo porque el calor de cada
   quemador se libera en una sola zona (sin mezcla lateral). Con `fraccion_llama_pared` baja
   el gas y sube la pared; su valor se calibra con una corrida real.
+
+## Curvas inferiores, convergencia y ajuste de k1 (dic. 2026)
+
+**Curvas inferiores.** Las 5 curvas de abajo de cada serpentín están dentro de la cámara y
+reciben flux (≈ 6 % del calor del serpentín). Antes el firebox solo tenía los tubos rectos,
+así que el fuego quedaba bajo en ese 6 %. Ahora `geometria_kti(curvas_inferiores=True)`
+alarga cada tubo hacia abajo media curva (misma área) y el balance se cierra con todo lo que
+absorbe el serpentín dentro de la cámara (las curvas de arriba pasan por el techo).
+
+**Convergencia del acople.** Lazo externo de 4-5 iteraciones (cambio de la forma del flux
+< 3 %); lazo interno por secante, ≤ 4 pasos, error final entre el calor del firebox y el del
+serpentín de 0,03-0,1 %; balance propio del firebox ~1e-4 W; COT ±0,1 °F. `acoplar_serpentin`
+devuelve `convergio` y `error_calor` y avisa si se agotan las iteraciones.
+
+**Sobreconversión y k1.** Con la forma de flux del firebox (más flux en los primeros tubos)
+la conversión sube ~5 puntos frente al flux uniforme con la misma COT. Con k1 original el
+modelo acoplado daba +3,9 puntos sobre la conversión de las corridas 4-7 de la tesis (por
+balance de carbono); con `FACTOR_K1 = 0.8`, +0,1 (corridas: −2,4, −3,2, +4,5, +1,6). El 60 %
+de la hoja KTI no se reproduce con una cinética coherente con esas corridas (diseño: 69 %),
+así que se toman las corridas como referencia. La comparación del fuego con datos de
+operación se guarda fuera del repositorio.
+
+**Forma de flux típica.** Para que la corrida simple y el ciclo usen la misma cinética, si
+las entradas no traen `perfil_flux` se usa `firebox.FLUX_TIPICO` (corrida típica: 3026 lb/h
+por serpentín, S/F 0,32, crossover 854 °F, COT 1520 °F). `perfil_flux="uniforme"` reproduce
+el flux uniforme del MATLAB. Con esto `A_COQUE` pasa a 6,15e6 (90,2 días a 1520 °F).
+
+| Caso, tras los dos cambios | Modelo | Referencia |
+|---|---|---|
+| Diseño KTI, horno completo | fuego 72,5 MMBtu/h; efic. radiante 40,3 %; global 87,0 % | 69,38; 40,2 %; 86,9 % |
 
 ## Uso
 

@@ -89,7 +89,8 @@ def liberacion_quemador(P_gas_psig, fila="externa"):
     return float(interp1d(P, Q, fill_value="extrapolate")(P_gas_psig))
 
 
-def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2150.0):
+def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2150.0,
+                  curvas_inferiores=True):
     """
     Cámara de un horno H-4100 (celda KTI): datos de la hoja KTI y de los planos de
     quemadores 4E-FO-F-646/647.
@@ -106,14 +107,25 @@ def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2150.
     - Quemadores John Zink PMS-3F de pared radiante: las 3 columnas centrales llevan el
       modelo de menor capacidad (normal 0,556 frente a 0,694 MMBtu/h de las externas);
       "carga_quemadores" da ese reparto de diseño.
+    - Curvas inferiores (curvas_inferiores=True): las 5 curvas de abajo de cada serpentín
+      están dentro de la cámara (las de arriba pasan por el techo). Se representan
+      alargando cada tubo hacia abajo media curva (misma área), así el firebox entrega
+      también el calor que reciben las curvas y el balance de energía cierra con todo lo
+      que absorbe el serpentín dentro de la cámara.
     """
     L = (25 + 1 / 12) * FT
     W = (5 + 11 / 12) * FT
     H = (30 + 2 / 12) * FT
     r = (4.252 + 2 * 0.275) * PULG / 2.0
-    L_tubo = 26.904 * FT
+    L_recto = 26.904 * FT
     paso = 13.98 * PULG
-    z0_tubo = H - L_tubo                          # los tubos llegan al techo (curvas fuera)
+    dL_curva = 0.0
+    if curvas_inferiores:
+        import motor_reactor as m
+        a, b = m.CURVAS_Z[0]
+        dL_curva = 0.5 * (b - a)                  # media curva por tubo
+    L_tubo = L_recto + dL_curva
+    z0_tubo = H - L_tubo                          # los tubos llegan al techo (curvas de arriba fuera)
 
     tubos = []                                    # (x, y, r, serpentín, número de tubo 1..10)
     x_ini = (L - 19 * paso - 0.5 * paso) / 2.0
@@ -141,8 +153,8 @@ def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2150.
                                    pared, c in (3180, 4080, 4980)))
     carga = [QUEMADOR_PMS3F["central" if q[4] else "externa"]["normal"] for q in quemadores]
     return dict(L=L, W=W, H=H, nx=nx, nz=nz, n_bandas=n_bandas_tubo, tubos=tubos,
-                z0_tubo=z0_tubo, L_tubo=L_tubo, quemadores=quemadores,
-                carga_quemadores=carga, tipo_quemador="pared_radiante",
+                z0_tubo=z0_tubo, L_tubo=L_tubo, L_recto=L_recto, dL_curva=dL_curva,
+                quemadores=quemadores, carga_quemadores=carga, tipo_quemador="pared_radiante",
                 descripcion="H-4100 (KTI), una cámara de 4 serpentines")
 
 
@@ -655,30 +667,94 @@ def _altura_relativa(k, f):
     return 1.0 - f if k % 2 == 0 else f
 
 
-def perfil_desde_firebox(flux_num_banda, L_total, n_puntos=3000):
+def _fraccion_curva(g):
+    """Fracción de la altura del tubo del firebox que corresponde a la media curva inferior."""
+    if g is None or not g.get("dL_curva"):
+        return 0.0
+    return g["dL_curva"] / g["L_tubo"]
+
+
+def _tubo_y_altura(zi, rectos, curvas, hc):
+    """Para una posición zi del serpentín: (tubo k, altura relativa 0-1 en el tubo del
+    firebox) o (None, None) si está fuera de la cámara (curvas de arriba, o curvas de abajo
+    cuando no se modelan, hc = 0)."""
+    for k, (a, b) in enumerate(rectos):
+        if a <= zi <= b:
+            return k, hc + (1 - hc) * _altura_relativa(k, (zi - a) / (b - a))
+    for k, (a, b) in enumerate(curvas):
+        if a < zi < b and k % 2 == 0 and hc > 0:     # curva de abajo (tras un tubo que baja)
+            s = (zi - a) / (b - a)
+            return (k, hc * (1 - 2 * s)) if s < 0.5 else (k + 1, hc * (2 * s - 1))
+    return None, None
+
+
+def _z_de_altura(k, h, rectos, curvas, hc):
+    """Inversa de _tubo_y_altura: posición del serpentín en el tubo k a la altura h."""
+    if h >= hc or hc == 0:
+        f = (h - hc) / (1 - hc)
+        f_rec = 1 - f if k % 2 == 0 else f
+        a, b = rectos[k]
+        return a + f_rec * (b - a)
+    if k % 2 == 0:                                     # baja y sigue en la curva k
+        a, b = curvas[k]
+        return a + 0.5 * (1 - h / hc) * (b - a)
+    a, b = curvas[k - 1]                               # viene de la curva k-1 y sube
+    return a + (0.5 + 0.5 * h / hc) * (b - a)
+
+
+# Flux externo relativo (media 1) por número de tubo (filas, 1..10) y banda de altura
+# (columnas, del piso al techo) en la celda KTI con curvas inferiores, de la simulación
+# acoplada de una corrida típica (3026 lb/h de etano por serpentín, vapor/carga 0.32,
+# crossover 854 °F, COT 1520 °F, 22.7 psia). Se usa como forma del flux por defecto cuando
+# el serpentín se corre sin el firebox (corrida simple y ciclo).
+FLUX_TIPICO = [
+    [1.624, 1.562, 1.558, 1.573, 1.603, 1.622, 1.625, 1.556],
+    [1.525, 1.375, 1.280, 1.213, 1.152, 1.092, 1.028, 0.895],
+    [1.127, 1.038, 1.007, 0.994, 0.996, 0.996, 0.987, 0.903],
+    [1.131, 1.020, 0.976, 0.946, 0.922, 0.901, 0.863, 0.811],
+    [1.115, 1.017, 0.974, 0.955, 0.938, 0.924, 0.891, 0.795],
+    [1.098, 0.988, 0.942, 0.916, 0.895, 0.873, 0.831, 0.732],
+    [1.060, 0.965, 0.931, 0.906, 0.893, 0.874, 0.833, 0.780],
+    [1.052, 0.949, 0.899, 0.868, 0.847, 0.817, 0.769, 0.663],
+    [1.013, 0.922, 0.882, 0.864, 0.849, 0.828, 0.763, 0.669],
+    [1.002, 0.890, 0.847, 0.816, 0.788, 0.760, 0.652, 0.562],
+]
+_CACHE_PERFIL_TIPICO = {}
+
+
+def perfil_tipico(L_total):
+    """Forma del flux típica (media 1) a lo largo del serpentín, sin correr el firebox."""
+    clave = round(float(L_total), 6)
+    if clave not in _CACHE_PERFIL_TIPICO:
+        import motor_reactor as m
+        a, b = m.CURVAS_Z[0]
+        g = {"dL_curva": 0.5 * (b - a), "L_tubo": 26.904 * FT + 0.5 * (b - a)}
+        _CACHE_PERFIL_TIPICO[clave] = perfil_desde_firebox(np.array(FLUX_TIPICO), L_total, g=g)
+    return _CACHE_PERFIL_TIPICO[clave]
+
+
+def perfil_desde_firebox(flux_num_banda, L_total, n_puntos=3000, g=None):
     """
     Forma del flux a lo largo del serpentín (media 1) a partir del flux externo por número
-    de tubo y banda de altura. Curvas inferiores: flux de las bandas de abajo de los dos
-    tubos; curvas superiores: 0 (pasan por el techo, fuera de la cámara: manual CTIP 3.1).
+    de tubo y banda de altura. Curvas inferiores: si la geometría las incluye (g con
+    dL_curva), el flux de la banda baja del tubo que las representa; si no, el promedio de
+    las bandas de abajo de los dos tubos. Curvas superiores: 0 (pasan por el techo, fuera
+    de la cámara: manual CTIP 3.1).
     """
     rectos, curvas = _tramos_serpentin(L_total)
     nb = flux_num_banda.shape[1]
+    hc = _fraccion_curva(g)
     z = np.linspace(0.0, L_total, n_puntos)
     q = np.zeros_like(z)
     for i, zi in enumerate(z):
-        hecho = False
-        for k, (a, b) in enumerate(rectos):
-            if a <= zi <= b:
-                h = _altura_relativa(k, (zi - a) / (b - a))
-                q[i] = flux_num_banda[k, min(int(h * nb), nb - 1)]
-                hecho = True
+        k, h = _tubo_y_altura(zi, rectos, curvas, hc)
+        if k is not None:
+            q[i] = flux_num_banda[k, min(int(h * nb), nb - 1)]
+            continue
+        for j, (a, b) in enumerate(curvas):
+            if a < zi < b and j % 2 == 0 and hc == 0:
+                q[i] = 0.5 * (flux_num_banda[j, 0] + flux_num_banda[j + 1, 0])
                 break
-        if not hecho:
-            for k, (a, b) in enumerate(curvas):
-                if a < zi < b:
-                    abajo = (k % 2 == 0)              # tras un tubo que baja, la curva está abajo
-                    q[i] = 0.5 * (flux_num_banda[k, 0] + flux_num_banda[k + 1, 0]) if abajo else 0.0
-                    break
     media = np.trapezoid(q, z) / L_total
     return z, q / media
 
@@ -686,15 +762,16 @@ def perfil_desde_firebox(flux_num_banda, L_total, n_puntos=3000):
 def temperaturas_tubo_desde_serpentin(df, g, L_total):
     """Temperatura de piel externa media por zona de tubo (n_tubos × n_bandas) desde el
     resultado del serpentín (columna Tp_K). Los 4 serpentines se toman iguales."""
-    rectos, _ = _tramos_serpentin(L_total)
+    rectos, curvas = _tramos_serpentin(L_total)
     nb = g["n_bandas"]
+    hc = _fraccion_curva(g)
     zt, Tp = df["z_m"].to_numpy(), df["Tp_K"].to_numpy()
     T_num = np.zeros((len(rectos), nb))
-    for k, (a, b) in enumerate(rectos):
+    for k in range(len(rectos)):
         for j in range(nb):
-            # banda j (desde el piso) ↔ fracción de recorrido según el sentido del tubo
-            f0, f1 = (1 - (j + 1) / nb, 1 - j / nb) if k % 2 == 0 else (j / nb, (j + 1) / nb)
-            zz = np.linspace(a + f0 * (b - a), a + f1 * (b - a), 20)
+            # banda j (desde el piso) ↔ posición en el serpentín (tubo recto o media curva)
+            hh = np.linspace(j / nb, (j + 1) / nb, 21)[:-1] + 0.5 / (20 * nb)
+            zz = [_z_de_altura(k, h, rectos, curvas, hc) for h in hh]
             T_num[k, j] = np.interp(zz, zt, Tp).mean()
     return np.array([T_num[t[4] - 1] for t in g["tubos"]])
 
@@ -733,10 +810,14 @@ def acoplar_serpentin(entradas, g=None, COT_F=1553.0, Pout_Pa=None, gas_combusti
         zz = np.linspace(0, L, 4000)
         qloc = np.array([m.qz_local(zi, c) for zi in zz]) * math.pi * d_int
         Q_serp = np.trapezoid(qloc, zz)
-        rectos, _ = _tramos_serpentin(L)
+        rectos, curvas = _tramos_serpentin(L)
         dentro = np.zeros_like(zz, bool)
         for a, b in rectos:
             dentro |= (zz >= a) & (zz <= b)
+        if _fraccion_curva(g) > 0:                     # curvas de abajo dentro de la cámara
+            for k, (a, b) in enumerate(curvas):
+                if k % 2 == 0:
+                    dentro |= (zz > a) & (zz < b)
         Q_rectos = np.trapezoid(np.where(dentro, qloc, 0.0), zz) * n_serp
         T_tubos = temperaturas_tubo_desde_serpentin(df, g, L)
         if Q_fuego is None:
@@ -750,7 +831,7 @@ def acoplar_serpentin(entradas, g=None, COT_F=1553.0, Pout_Pa=None, gas_combusti
                 break
             Q_fuego *= Q_rectos / res["Q_absorbido_W"] * (1 + 0.0 * error)
         flux = flux_por_serpentin(g, res)
-        z_p, f_p = perfil_desde_firebox(flux, L)
+        z_p, f_p = perfil_desde_firebox(flux, L, g=g)
         cambio = np.inf if ent["perfil_flux"] is None else \
             np.max(np.abs(f_p - np.interp(z_p, *ent["perfil_flux"])))
         historia.append(dict(iter=it, qz_medio_kW_m2=qz / 1e3, Pin_kPa=Pin / 1e3, Q_fuego_MW=Q_fuego / 1e6,
@@ -768,6 +849,11 @@ def acoplar_serpentin(entradas, g=None, COT_F=1553.0, Pout_Pa=None, gas_combusti
         ent["perfil_flux"] = (z_p, f_p)
         if cambio < tol * 10 and it > 0:
             break
-    return dict(Q_fuego_W=Q_fuego, eficiencia=res["eficiencia"], T_puente_K=res["T_puente_K"],
+    convergio = bool(cambio < tol * 10 and abs(error) < tol)
+    if not convergio:
+        import warnings
+        warnings.warn(f"acoplar_serpentin no convergió en {max_iter} iteraciones: cambio del perfil "
+                      f"{cambio:.3f}, error de calor {100 * error:+.2f} %")
+    return dict(Q_fuego_W=res["Q_fuego_W"], convergio=convergio, error_calor=float(error), eficiencia=res["eficiencia"], T_puente_K=res["T_puente_K"],
                 perfil_flux=ent["perfil_flux"], firebox=res, serpentin=df, qz_medio=qz, Pin_Pa=Pin,
                 historia=historia, entradas=ent)

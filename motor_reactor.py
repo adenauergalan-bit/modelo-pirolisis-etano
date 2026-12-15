@@ -152,9 +152,14 @@ def factor_darcy(Re, rug_rel):
 
 # Factor sobre k5 ajustado con las cromatografías de planta (1.0 = valor del MATLAB)
 FACTOR_K5 = 0.2
+# Factor sobre k1 (C2H6 -> C2H4 + H2) ajustado con la conversión de las corridas 4-7 de la
+# tesis simuladas con el perfil de flux del firebox (ver ZONA_RADIANTE.md): con 1.0 el
+# modelo acoplado da +3.9 puntos de conversión sobre la planta; con 0.8, +0.1.
+FACTOR_K1 = 0.8
 
 # Cinética de coque (ver condiciones_constantes)
-A_COQUE = 6.45e6       # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
+A_COQUE = 6.15e6       # [kg/m2.h / (mol/m3)^n], calibrado: ~90 días a carga típica y COT 1520 °F
+                       # (con FACTOR_K1 = 0.8 y la forma de flux típica; antes 6.45e6 con flux uniforme)
 EA_COQUE = 2.24e5      # J/mol
 N_COQUE = 1.34
 
@@ -209,7 +214,7 @@ def condiciones_constantes(Tin, qz_w_m2):
     c["R"] = 8.314472  # J/mol/K = Pa.m3/mol/K
 
     # ko [s-1 o L*mol-1*s-1] según MATLAB
-    c["ko1"] = 4.65e13
+    c["ko1"] = 4.65e13 * FACTOR_K1
     c["ko2"] = 3.85e11
     c["ko3"] = 5.89e10
     c["ko4"] = 4.69e10
@@ -677,8 +682,17 @@ def preparar_modelo(entradas_usuario, qz_w_m2=None, Pin_Pa=None, perfil_espesor=
         entradas_usuario.get("dmds_ppm"), entradas_usuario.get("dmds_ppm_referencia"))
     c["A_coque"] *= c["factor_coque_dmds"]
     e["perfil_espesor"] = perfil_espesor
-    # Forma del flux a lo largo del serpentín (firebox.py); None = flux uniforme
-    c["qz_perfil"] = entradas_usuario.get("perfil_flux")
+    # Forma del flux a lo largo del serpentín (firebox.py). Sin la clave "perfil_flux" se usa
+    # la forma típica de la celda KTI (firebox.FLUX_TIPICO), con la que se ajustó FACTOR_K1;
+    # "uniforme" o None = flux uniforme (como el MATLAB de la tesis).
+    perfil = entradas_usuario.get("perfil_flux", "tipico")
+    if isinstance(perfil, str):
+        if perfil == "uniforme":
+            perfil = None
+        else:
+            import firebox
+            perfil = firebox.perfil_tipico(e["L"])
+    c["qz_perfil"] = perfil
     y0 = condiciones_estadoinicial(e)
     return c, e, y0
 

@@ -27,7 +27,7 @@ entrada fijos. Sirve para ver el efecto del coque, no la operación real.
 
 ## Calibración
 
-El factor A = 6.6e6 (6.45e6 desde el ajuste de k5, ver AJUSTE_K5.md) se calibró para que una corrida típica del HRT N°2 llegue a fin de
+El factor A = 6.6e6 (6.45e6 desde el ajuste de k5, ver AJUSTE_K5.md; 6.15e6 desde el ajuste de k1 con la forma de flux típica del firebox, ver ZONA_RADIANTE.md: 90.2 días) se calibró para que una corrida típica del HRT N°2 llegue a fin de
 corrida en ~90 días con COT = 1520 °F. Condiciones de esa corrida:
 
 - 12 103 lb/h de etano por horno (3026 lb/h por serpentín)
