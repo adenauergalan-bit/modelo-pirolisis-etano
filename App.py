@@ -153,13 +153,31 @@ with st.sidebar:
         format="%.2f"
     )
 
+    modo_calor = st.radio(
+        "Cómo se fija el calor al serpentín (corrida simple)",
+        ["COT objetivo (el modelo calcula el flux)", "Flux qz dado (el modelo calcula la COT)"],
+        help="COT objetivo: se dan la COT y la presión de salida, y el modelo busca el flux medio y la "
+             "presión de entrada que las cumplen (como opera la planta). Flux qz dado: se dan el flux y la "
+             "presión de entrada, y la COT y la presión de salida son resultado (modo de la tesis). "
+             "En los dos casos la forma del flux a lo largo del serpentín es la del firebox.")
+    por_COT = modo_calor.startswith("COT")
+    COT_F = st.number_input(
+        "Temperatura de salida COT [°F]", min_value=1300.0, max_value=1650.0, value=1520.0, step=5.0,
+        format="%.1f",
+        help="Objetivo de la corrida simple (modo COT), del horno completo y del ciclo de corrida "
+             "(en el ciclo con conversión constante, solo para el día 0).")
+    Pout_psia = st.number_input(
+        "Presión de salida [psia]", min_value=15.0, max_value=60.0, value=22.7, step=0.1, format="%.2f",
+        help="Presión a la salida del serpentín. Se usa en el modo COT, en el horno completo y en el ciclo.")
+
     Pin_psi = st.number_input(
-        "Presión de entrada [psia]",
+        "Presión de entrada [psia]" + (" (la calcula el modelo)" if por_COT else ""),
         min_value=1.0,
         max_value=200.0,
         value=44.85,
         step=0.1,
-        format="%.3f"
+        format="%.3f",
+        disabled=por_COT,
     )
 
     FeH_lb_h = st.number_input(
@@ -182,7 +200,7 @@ with st.sidebar:
     )
 
     dias_operacion = st.number_input(
-        "Días de operación [días]",
+        "Días de operación [días]" + (" (solo en modo flux)" if por_COT else ""),
         min_value=0.0,
         max_value=365.0,
         value=0.0,
@@ -190,15 +208,17 @@ with st.sidebar:
         format="%.4f",
         help="Acumula coque con qz y presión de entrada fijos. Para mantener la "
              "temperatura de salida como en planta, use 'Ciclo de corrida'.",
+        disabled=por_COT,
     )
 
     qz_BTU_h_ft2 = st.number_input(
-        "Flujo de calor qz sobre superficie interna [BTU/h-ft²]",
+        "Flujo de calor medio qz sobre superficie interna [BTU/h-ft²]" + (" (lo calcula el modelo)" if por_COT else ""),
         min_value=0.0,
         max_value=500000.0,
         value=22500.0,
         step=100.0,
-        format="%.2f"
+        format="%.2f",
+        disabled=por_COT,
     )
 
     rugosidad_mm = st.number_input(
@@ -308,12 +328,10 @@ with st.sidebar:
     with st.expander("Horno completo: convectiva y vapor HP (para el informe)"):
         incluir_horno = st.checkbox(
             "Simular radiante + convectiva y balance de vapor (tarda 1-2 min)", value=False,
-            help="Corre el horno completo con la COT de abajo y agrega al informe la eficiencia de "
+            help="Corre el horno completo con la COT y la presión de salida de arriba y agrega al informe la eficiencia de "
                  "recuperación de cada banco de la convectiva y el balance de vapor HP (TLE + BFW + HPSS) "
                  "frente al vapor teórico. Usa la carga y el vapor de dilución de arriba (x 4 serpentines), "
                  "y el O2 y el gas combustible de 'Reciclo de etano y gas combustible'. Valores por horno.")
-        hc_COT = st.number_input("COT para el horno completo [°F]", min_value=1300.0, max_value=1650.0,
-                                 value=1520.0, step=1.0, format="%.1f")
         hc_T_etano = st.number_input("Temperatura del etano a la convectiva [°F]", min_value=0.0,
                                      max_value=400.0, value=149.0, step=1.0, format="%.1f")
         hc_T_dil = st.number_input("Temperatura del vapor de dilución [°F]", min_value=300.0,
@@ -350,8 +368,8 @@ with st.sidebar:
              "Conversión constante: la energía de combustión se ajusta para sostener la conversión de etano "
              "y la COT resulta (Plehiers, Reyniers y Froment, 1990).")
     conv_constante = politica == "Conversión constante"
-    COT_F = st.number_input("Temperatura de salida COT [°F]" + (" (solo para el día 0)" if conv_constante else ""),
-                            min_value=1300.0, max_value=1650.0, value=1520.0, step=5.0, format="%.1f")
+    st.caption(f"COT {COT_F:.1f} °F y presión de salida {Pout_psia:.2f} psia: las de arriba"
+               + (" (la COT solo para el día 0)." if conv_constante else "."))
     conv_obj = None
     if conv_constante:
         usar_conv_dia0 = st.checkbox("Usar la conversión del día 0 con esa COT", value=True,
@@ -359,8 +377,6 @@ with st.sidebar:
         if not usar_conv_dia0:
             conv_obj = st.number_input("Conversión de etano objetivo [%]", min_value=20.0, max_value=80.0,
                                        value=60.0, step=0.5, format="%.1f")
-    Pout_psia = st.number_input("Presión de salida [psia]", min_value=15.0, max_value=60.0,
-                                value=22.7, step=0.1, format="%.2f")
     paso_dias = st.number_input("Paso de tiempo [días]", min_value=1.0, max_value=15.0,
                                 value=3.0, step=1.0, format="%.0f")
     dias_max = st.number_input("Días máximos a simular", min_value=10.0, max_value=365.0,
@@ -437,7 +453,7 @@ if correr:
         "Pin_psi": Pin_psi,
         "FeH_lb_h": FeH_lb_h,
         "FeV_lb_h": FeV_lb_h,
-        "dias_operacion": dias_operacion,
+        "dias_operacion": 0.0 if por_COT else dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
         "rugosidad_mm": rugosidad_mm,
         "dmds_ppm": dmds_ppm,
@@ -448,11 +464,23 @@ if correr:
 
     try:
         with st.spinner("Corriendo modelo..."):
-            df, e, c = resolver_reactor_core(entradas_usuario)
+            if por_COT:
+                qz_w, Pin_pa, sol_c, c, e = ciclo.resolver_condiciones_objetivo(
+                    entradas_usuario, None, motor_reactor.F_to_K(COT_F), psi_to_Pa(Pout_psia),
+                    motor_reactor.qz_btu_h_ft2_to_w_m2(qz_BTU_h_ft2), psi_to_Pa(Pin_psi))
+                df = motor_reactor.construir_resultados(sol_c.t, sol_c.y, e, c)
+                entradas_usuario["qz_BTU_h_ft2"] = qz_w / motor_reactor.qz_btu_h_ft2_to_w_m2(1.0)
+                entradas_usuario["Pin_psi"] = Pa_to_psi(Pin_pa)
+            else:
+                df, e, c = resolver_reactor_core(entradas_usuario)
             balance_df = construir_balance_masa_extremos(df)
             excel_bytes = exportar_excel_bytes(df, balance_df, entradas_usuario)
 
         st.success("Modelo ejecutado correctamente.")
+        if por_COT:
+            st.caption(f"Modo COT: flux medio calculado {entradas_usuario['qz_BTU_h_ft2']:,.0f} BTU/h·ft² y "
+                       f"presión de entrada {entradas_usuario['Pin_psi']:.2f} psia para COT {COT_F:.1f} °F "
+                       f"y salida {Pout_psia:.2f} psia.")
 
         st.subheader("Resumen final")
         c1, c2, c3 = st.columns(3)
@@ -539,10 +567,10 @@ if correr:
                     ea = gc.combustion(gas_combustible=gas_comp, O2_humos_pct=O2_real,
                                        base_O2="seca" if base_O2 == "seca" else "humeda")["exceso_aire"]
                     r_h = horno.simular_horno(
-                        dict(entradas_usuario), COT_F=hc_COT, T_etano_F=hc_T_etano, T_vapor_dil_F=hc_T_dil,
+                        dict(entradas_usuario), COT_F=COT_F, T_etano_F=hc_T_etano, T_vapor_dil_F=hc_T_dil,
                         m_BFW_lb_h=hc_BFW, T_BFW_F=hc_T_BFW, m_HPSS_lb_h=hc_vapor, P_tambor_psig=hc_P_tambor,
                         exceso_aire=ea, gas_combustible=gas_comp, T_crossover_F=Tin_F, verbose=False,
-                        kw_firebox=dict(rayos_sup=6000, rayos_gas=40000))
+                        kw_firebox=dict(rayos_sup=6000, rayos_gas=40000, Pout_Pa=psi_to_Pa(Pout_psia)))
                     tab_b, res_b = vapor.eficiencia_bancos(r_h)
                     bal_v = vapor.balance_vapor(r_h, hc_T_TLE, m_vapor_medido_lb_h=hc_vapor,
                                                 m_BFW_medido_lb_h=hc_BFW, T_vapor_HP_medido_F=hc_T_HP,
