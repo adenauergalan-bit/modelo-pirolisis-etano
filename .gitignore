@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 # Precios de planta: solo locales, no se publican
 precios_locales.json
+# Áreas de intercambio del firebox (Monte Carlo), se regeneran solas
+.cache_firebox/

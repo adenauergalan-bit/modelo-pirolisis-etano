@@ -1,0 +1,74 @@
+# Zona radiante: simulación del firebox por el método de zonas
+
+Módulo: `firebox.py`. Base: Plehiers y Froment (1989), *Firebox simulation of olefin units*,
+Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43, 1223.
+
+## Qué hace
+
+1. **Geometría** (`geometria_kti`): una cámara de un horno H-4100 (celda KTI), según la hoja
+   KTI de proceso y los planos de paneles de quemadores 4E-FO-F-646/647.
+   - Interior 25'1" × 5'11" × 30'2"; 40 tubos verticales (4 serpentines × 10), OD 4,802 in,
+     tramo recto 26,904 ft, en dos filas escalonadas con paso 13,98 in. Tubo 1 en el extremo
+     (entra por arriba), tubo 10 al centro (sale al cabezal y al TLE).
+   - 110 quemadores: 7 columnas × 8 niveles por pared (▽2665 a ▽9560 cada 985 mm), sin el
+     nivel superior de la columna central → 55 por pared.
+   - **Supuestos** (por confirmar): separación entre las dos filas de tubos 0,20 m; piso
+     interior a ▽1875.
+2. **Zonas**: 7 × 9 zonas de gas (una por columna de quemadores y nivel), paredes, piso,
+   techo y 40 tubos × 8 bandas de altura.
+3. **Áreas de intercambio directo por Monte Carlo**, una sola vez por geometría (se guardan en
+   `.cache_firebox/`). Recorrido exacto por las zonas de gas; tubos como cilindros. Se fuerza
+   reciprocidad y cierre (suma por fila = A o 4kV).
+4. **Gas**: suma ponderada de gases grises (WSGG, Smith, Shen y Friedman 1982, pw/pc = 2).
+   La presión parcial de H2O + CO2 sale de la combustión (`gas_combustible.combustion`): con
+   el gas combustible y el exceso de aire que se den.
+5. **Áreas totales** con reflexión difusa (tubos ε = 0,95, paredes ε = 0,60, como en
+   Plehiers, Reyniers y Froment 1990).
+6. **Balances de energía** por zona: radiación, convección (h = 15 W/m²K en tubos, 10 en
+   paredes), combustión (PCI liberado en la zona de cada quemador; reparto por quemador
+   editable: `reparto_quemadores`), humos en flujo pistón hacia arriba por columna, pérdida
+   por paredes (U = 1,5 W/m²K al ambiente).
+7. **Acople con el serpentín** (`acoplar_serpentin`): el ciclo (`ciclo.resolver_condiciones_objetivo`)
+   busca el flux medio y la presión de entrada que dan la COT; el serpentín da la piel de cada
+   tubo y el calor necesario; el firebox, con esas pieles, da el fuego necesario y la **forma**
+   del flux a lo largo del serpentín, que entra al modelo por `entradas["perfil_flux"]`
+   (`motor_reactor.qz_local`). Se itera hasta que la forma converge (3-4 vueltas).
+   Las curvas superiores no reciben calor (pasan por el techo, manual CTIP 3.1); las
+   inferiores, el de la banda de abajo.
+
+## Validación
+
+| Caso | Resultado | Referencia |
+|---|---|---|
+| Horno de Plehiers y Froment (Tabla I, USF, 30,4 MW), pieles impuestas 820→930 °C | eficiencia 40,0 % | 40,7 % |
+| Diseño KTI acoplado al serpentín (17 884 lb/h etano, S/F 0,4, crossover 1184 °F, COT 1553 °F) | fuego 70,9 MMBtu/h; eficiencia 40,7 %; humos al tope 2070 °F; P entrada 31,3 psig | 69,38 MMBtu/h; 40,2 %; 2080 °F; 30,15 psig |
+
+Diferencias conocidas:
+- La piel máxima limpia da 1746 °F frente a 1885 °F calculados por KTI (KTI usa otro
+  coeficiente interno y un margen de diseño); y la conversión del modelo con la COT de diseño
+  es mayor que el 60 % de KTI (cinética, ver AJUSTE_K5.md).
+- La temperatura máxima del gas es más alta que en el artículo porque el calor de cada
+  quemador se libera en una sola zona (sin cono de llama ni mezcla lateral).
+
+## Uso
+
+```python
+import motor_reactor as m, firebox as fb
+ent = m.obtener_entradas_usuario()
+ent.update(FeH_lb_h=4471, FeV_lb_h=1788, Tin_F=1184, dias_operacion=0)
+r = fb.acoplar_serpentin(ent, COT_F=1553, exceso_aire=0.15)
+r["Q_fuego_W"], r["eficiencia"], r["T_puente_K"]
+# Patrón de quemadores: fracción del fuego por quemador (0 = apagado)
+g = fb.geometria_kti()
+reparto = [0 if q[2] > 7.0 else 1 for q in g["quemadores"]]   # p. ej. sin el nivel superior
+r2 = fb.acoplar_serpentin(ent, g=g, COT_F=1553, reparto_quemadores=reparto)
+```
+
+## Pendiente
+
+- Confirmar la separación entre filas de tubos y la cota del piso.
+- Validar con una corrida real (gas combustible, O2, temperatura en el tope de la radiante y
+  en chimenea, pieles por pirómetro, quemadores en servicio).
+- Acoplar la zona convectiva (bancos HTCC, HPSS, BFW y precalentador) para cerrar el balance
+  hasta la chimenea y dejar la COT como entrada.
+- Llevar el acople al ciclo de corrida (coque) y a la app.
