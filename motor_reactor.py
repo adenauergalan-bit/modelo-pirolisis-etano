@@ -151,7 +151,7 @@ def factor_darcy(Re, rug_rel):
     return 1.0 / x**2
 
 # Factor sobre k5 ajustado con las cromatografías de planta (1.0 = valor del MATLAB)
-FACTOR_K5 = 0.2
+FACTOR_K5 = 0.1
 # Factor sobre k1 (C2H6 -> C2H4 + H2) ajustado con la conversión de las corridas 4-7 de la
 # tesis simuladas con el perfil de flux del firebox (ver ZONA_RADIANTE.md): con 1.0 el
 # modelo acoplado da +3.9 puntos de conversión sobre la planta; con 0.8, +0.1.

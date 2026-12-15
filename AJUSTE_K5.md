@@ -31,3 +31,26 @@ El óptimo es plano entre 0.15 y 0.3. Se eligió 0.2 (`FACTOR_K5` en motor_react
 - El ajuste va en contra de la literatura: Sundaram y Froment (1977) dan 9.814e8, más alto que el del código. El factor compensa otras simplificaciones del esquema molecular, por ejemplo la ausencia de reacciones de C4+ y el hecho de que la carga se calcula por mezcla. No debe leerse como una constante cinética "verdadera".
 - Con 6 cromatografías, y 3 de ellas mezcla de dos hornos, el ajuste es indicativo. Conviene repetirlo con cromatografías nuevas de un solo horno.
 - Para volver al valor del MATLAB, poner `FACTOR_K5 = 1.0`.
+
+## Reajuste con k1 × 0.8 y forma de flux típica (diciembre 2026)
+
+Tras ajustar k1 en modo acoplado (`FACTOR_K1 = 0.8`, ver ZONA_RADIANTE.md) y usar la forma de
+flux típica del firebox, se repitió el barrido con las mismas 6 cromatografías. Factor total
+sobre el k5 del MATLAB (k6 = 1 salvo indicación):
+
+| k5 | k6 | C2H2 | C3H6 | C4H6 | Error típico en menores | Error medio, 8 componentes |
+|---|---|---|---|---|---|---|
+| Planta | | 0.15 | 0.62 | 0.30 | — | — |
+| 0.05 | 1 | 0.11 | 1.77 | 0.32 | ×2.05 | 1.63 |
+| 0.07 | 1 | 0.15 | 1.63 | 0.42 | ×1.75 | 1.61 |
+| **0.10** | 1 | 0.19 | 1.45 | 0.55 | **×1.76** | **1.60** |
+| 0.20 (anterior) | 1 | 0.28 | 1.02 | 0.87 | ×1.84 | 1.61 |
+| 0.40 | 1 | 0.36 | 0.60 | 1.19 | ×1.94 | 1.63 |
+| 0.10 | 0.5 | 0.31 | 1.45 | 0.43 | ×1.94 | 1.59 |
+| 0.07 | 0.7 | 0.19 | 1.63 | 0.37 | ×1.83 | 1.61 |
+
+Se eligió `FACTOR_K5 = 0.1`: el óptimo es plano entre 0.07 y 0.10 y 0.10 da el menor error
+en los componentes mayores. Bajar k6 no mejora. El propileno queda alto (×2.4) con cualquier
+k5 que no dispare el acetileno y el butadieno: su error viene de cómo se forma (reacciones 3-4
+y carga calculada por mezcla), no de la 5. Ciclo típico a 1520 °F: 89.2 días (A_COQUE 6.15e6
+sin cambio).
