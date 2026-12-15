@@ -109,6 +109,19 @@ CURVAS_Z = [
 XI_CURVA = 0.3108
 LONGITUD_CURVA = 0.803
 
+def qz_local(z, c):
+    """
+    Flux local sobre la superficie interna [W/m2]. Sin perfil: qz constante. Con perfil
+    (c["qz_perfil"] = (z, factor), factor de forma con media 1 sobre el serpentín, que
+    viene de la simulación del firebox, firebox.py) el flux es qz·factor(z): qz sigue
+    siendo el flux medio y el ciclo lo sigue ajustando para la COT.
+    """
+    perfil = c.get("qz_perfil")
+    if perfil is None:
+        return c["qz"]
+    return c["qz"] * float(np.interp(z, perfil[0], perfil[1]))
+
+
 def en_curva(z):
     return any(a < z < b for a, b in CURVAS_Z)
 
@@ -493,7 +506,7 @@ def estado_local(z, T, P, F, e, c):
     Nu = 0.023 * Re**0.8 * Pr**(1.0 / 3.0) * (e["muC2H6"] / mum)**0.14
     hg = Nu * lamb_mix / d_eff
 
-    Q_lin = c["qz"] * math.pi * e["d"]                     # W/m
+    Q_lin = qz_local(z, c) * math.pi * e["d"]              # W/m
     Ts = T + Q_lin / (hg * math.pi * d_eff)
     lanc = (0.973 + 0.00634 * (Ts - 273.0)) * (1.0 - 0.5**(2.0 / 3.0))
     T_metal_int = Ts + Q_lin * math.log(e["d"] / d_eff) / (2.0 * math.pi * lanc)
@@ -664,6 +677,8 @@ def preparar_modelo(entradas_usuario, qz_w_m2=None, Pin_Pa=None, perfil_espesor=
         entradas_usuario.get("dmds_ppm"), entradas_usuario.get("dmds_ppm_referencia"))
     c["A_coque"] *= c["factor_coque_dmds"]
     e["perfil_espesor"] = perfil_espesor
+    # Forma del flux a lo largo del serpentín (firebox.py); None = flux uniforme
+    c["qz_perfil"] = entradas_usuario.get("perfil_flux")
     y0 = condiciones_estadoinicial(e)
     return c, e, y0
 
