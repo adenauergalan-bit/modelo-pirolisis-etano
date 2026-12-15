@@ -85,3 +85,24 @@ Los datos por corrida y los scripts quedan fuera del repositorio, porque son dat
 - **Piel:** se calcula con el flux promedio. Con un factor de flux pico, el coque permitido baja.
 - **Fuego del horno:** sin acoplar la zona radiante, qz no aumenta a medida que el tubo se ensucia. Eso queda para la siguiente etapa.
 - **Coque inicial:** no se modela la deposición alta de los primeros días (Sundaram y Froment, 1981), ni el efecto del DMDS.
+
+## Política de operación: COT constante o conversión constante
+
+`simular_ciclo(..., politica="COT")` (por defecto) sostiene la COT con el fuego y la
+conversión resulta. Con `politica="conversion"` el fuego se ajusta en cada paso para
+sostener la conversión de etano (`conversion_obj_pct`, o la del día 0 a la COT dada si
+se deja en `None`) y la COT resulta. Es la política de Plehiers, Reyniers y Froment,
+IECR 29 (1990) 636, donde la conversión se fija en 63,4 % y la COT baja unos 3 °C a lo
+largo de la corrida. Con carga fresca fija y conversión constante la carga combinada
+queda fija desde el día 0.
+
+Caso base de la app (4471 lb/h, vapor 1788,5 lb/h, COT 1520 °F, paso 6 días):
+
+| Política | Conversión | COT | Fin de corrida |
+|---|---|---|---|
+| COT constante | 55,4 → 51,9 % | 1520 °F | 124 días (piel) |
+| Conversión constante | 55,4 % | 1520 → 1530 °F | 101 días (piel) |
+
+En este modelo la COT **sube** con conversión constante, al contrario del artículo:
+aquí, a COT fija, la conversión baja con el coque (más presión), mientras que en el
+artículo sube. Queda pendiente revisar por qué antes de usarlo para decidir.

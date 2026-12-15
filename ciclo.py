@@ -8,12 +8,16 @@ y la presión de salida la fija el sistema aguas abajo. A medida que se deposita
 - sube la temperatura de piel por la resistencia térmica del coque,
 - sube la presión de entrada por el estrechamiento del tubo.
 
+Política alternativa (politica="conversion"): mantener la conversión de etano constante
+y dejar que la COT resulte, como en Plehiers, Reyniers y Froment (1990). Con el coque
+sube la presión y baja la selectividad; para sostener la conversión la COT cambia poco.
+
 El ciclo termina cuando la piel llega a 1324 K (1925 °F) o la presión de entrada sube
 5 psi sobre la del inicio de corrida (criterios de la tesis, cap. 3).
 
 Procedimiento por paso de tiempo:
-1. Con el perfil de coque actual, buscar qz y presión de entrada que den la COT y la
-   presión de salida objetivo.
+1. Con el perfil de coque actual, buscar qz y presión de entrada que den la COT (o la
+   conversión) y la presión de salida objetivo.
 2. Calcular la velocidad local de deposición rc(z) y sumar el espesor del paso.
 """
 
@@ -52,10 +56,19 @@ def _secante(f, x0, x1, tol, max_iter=20, x_min=None, x_max=None):
     raise RuntimeError("No se encontró solución para las condiciones objetivo.")
 
 
-def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0):
+def _conversion_etano(sol, e):
+    """Conversión de etano a la salida (fracción), con la misma base que _indicadores."""
+    F0 = e["XC2H6"] * e["FeH"] / 30.07
+    return (F0 - sol.y[0, -1]) / F0
+
+
+def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0, conversion_obj=None):
     """
-    Encuentra qz [W/m2] y presión de entrada [Pa] que dan la COT y la presión de salida
-    objetivo con el perfil de coque dado. Devuelve (qz, Pin, sol, c, e).
+    Encuentra qz [W/m2] y presión de entrada [Pa] que dan la condición de salida objetivo
+    y la presión de salida con el perfil de coque dado. Devuelve (qz, Pin, sol, c, e).
+
+    conversion_obj = None: el objetivo es la COT (COT_K).
+    conversion_obj dado (fracción): el objetivo es la conversión de etano; la COT resulta.
     """
     cache = {}
 
@@ -63,8 +76,12 @@ def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0):
         def f(qz):
             sol, c, e = _resolver(entradas, qz, Pin, perfil)   # puede lanzar ColapsoPresion
             cache["ultimo"] = (sol, c, e)
-            return sol.y[10, -1] - COT_K
-        qz = _secante(f, qz_ini, qz_ini * 1.03, tol=0.2, x_min=5e3, x_max=2.5e5)
+            if conversion_obj is None:
+                return sol.y[10, -1] - COT_K
+            # en puntos porcentuales para que la tolerancia sea comparable
+            return 100.0 * (_conversion_etano(sol, e) - conversion_obj)
+        tol = 0.2 if conversion_obj is None else 0.01   # 0.2 K o 0.01 puntos de conversión
+        qz = _secante(f, qz_ini, qz_ini * 1.03, tol=tol, x_min=5e3, x_max=2.5e5)
         return qz, cache["ultimo"]
 
     estado = {"qz": qz0}
@@ -159,9 +176,16 @@ def _ajustar_carga(entradas, etano_fresco_lb_h, conversion, recuperacion):
 
 def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_max=150.0,
                   T_piel_max_K=m.T_PIEL_MAX_K, delta_Pin_max_Pa=m.DELTA_PIN_MAX_PA,
-                  etano_fresco_lb_h=None, recuperacion_reciclo=1.0, verbose=False):
+                  etano_fresco_lb_h=None, recuperacion_reciclo=1.0, politica="COT",
+                  conversion_obj_pct=None, verbose=False):
     """
-    Simula el ciclo de corrida de un serpentín manteniendo la COT y la presión de salida.
+    Simula el ciclo de corrida de un serpentín manteniendo la presión de salida y,
+    según la política de operación:
+    - politica = "COT": COT constante (COT_F); la conversión resulta y baja con el coque.
+    - politica = "conversion": conversión de etano constante (conversion_obj_pct, en %);
+      el calor se ajusta en cada paso para lograrla y la COT resulta (Plehiers, Reyniers
+      y Froment, IECR 29 (1990) 636: conversión fija, la COT baja unos 3 °C en la corrida).
+      Si conversion_obj_pct es None se usa la conversión del día 0 a la COT_F dada.
 
     Carga al horno:
     - etano_fresco_lb_h = None: FeH_lb_h de 'entradas' es la carga COMBINADA (fresca +
@@ -174,12 +198,22 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
 
     recuperacion_reciclo: fracción del etano no convertido que vuelve al horno.
 
+    Con conversión constante y carga fresca fija, la carga combinada queda fija desde el
+    día 0 (depende solo de la conversión).
+
     Devuelve (tabla_diaria, resumen) donde resumen incluye el día estimado de fin de
     corrida y el criterio que lo determinó.
     """
+    if politica not in ("COT", "conversion"):
+        raise ValueError("politica debe ser 'COT' o 'conversion'")
     COT_K = m.F_to_K(COT_F)
+    X_obj = None
+    if politica == "conversion" and conversion_obj_pct is not None:
+        X_obj = conversion_obj_pct / 100.0
+        if not 0.05 <= X_obj <= 0.95:
+            raise ValueError("La conversión objetivo debe estar entre 5 % y 95 %.")
     if etano_fresco_lb_h is not None:
-        entradas = _ajustar_carga(entradas, etano_fresco_lb_h, 0.6, recuperacion_reciclo)
+        entradas = _ajustar_carga(entradas, etano_fresco_lb_h, X_obj or 0.6, recuperacion_reciclo)
     qz = m.qz_btu_h_ft2_to_w_m2(entradas.get("qz_BTU_h_ft2", 20000.0))
     Pin = Pout_Pa + 1.0e5
     perfil = None
@@ -189,9 +223,23 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     dia = 0.0
 
     while dia <= dias_max + 1e-9:
-        qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
+        if politica == "conversion" and X_obj is None:
+            # Conversión objetivo = la del día 0 a la COT dada
+            # (con carga fresca fija se cierra el lazo de reciclo a esa COT)
+            for _ in range(8 if etano_fresco_lb_h is not None else 1):
+                qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
+                X_obj = _conversion_etano(sol, e)
+                if etano_fresco_lb_h is None:
+                    break
+                nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, X_obj, recuperacion_reciclo)
+                cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
+                entradas = nuevas
+                if cambio < 2e-3:
+                    break
+        qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin,
+                                                           conversion_obj=X_obj)
         fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
-        if etano_fresco_lb_h is not None and not filas:
+        if etano_fresco_lb_h is not None and politica == "COT" and not filas:
             # Día 0: cerrar el lazo de reciclo (sustitución sucesiva sobre la carga combinada)
             for _ in range(8):
                 nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, fila["Conversion_pct"] / 100.0,
@@ -206,7 +254,7 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         if Pin_inicio is None:
             Pin_inicio = Pin
         if verbose:
-            print(f"día {dia:6.1f}  qz {qz/1e3:6.1f} kW/m2  Pin {Pin/1e3:6.1f} kPa  "
+            print(f"día {dia:6.1f}  COT {fila['COT_K']:6.1f} K  X {fila['Conversion_pct']:5.2f} %  qz {qz/1e3:6.1f} kW/m2  Pin {Pin/1e3:6.1f} kPa  "
                   f"piel max {fila['Tpiel_max_K']:6.1f} K  coque max {fila['Espesor_max_mm']:5.2f} mm")
 
         motivo = None
@@ -221,7 +269,7 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         rc = m.tasa_coque_perfil(sol.t, sol.y, e, c)
         perfil = m.avanzar_espesor(perfil, sol.t, rc, paso_dias, c)
         dia += paso_dias
-        if etano_fresco_lb_h is not None:
+        if etano_fresco_lb_h is not None and politica == "COT":
             # Conversión esperada en el próximo paso: extrapolación lineal de los dos últimos
             X = fila["Conversion_pct"] / 100.0
             if len(filas) >= 2:
@@ -248,7 +296,11 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     resumen = {
         "dia_fin_corrida": dia_fin,
         "criterio": fin[1] if fin else f"no se alcanzó en {dias_max:.0f} días",
+        "politica": politica,
         "COT_K": COT_K,
+        "conversion_obj_pct": 100.0 * X_obj if X_obj is not None else None,
+        "COT_inicio_K": float(tabla["COT_K"].iloc[0]),
+        "COT_fin_K": float(tabla["COT_K"].iloc[-1]),
         "Pout_Pa": Pout_Pa,
         "Pin_inicio_Pa": Pin_inicio,
         "modo_carga": "fresca fija" if etano_fresco_lb_h is not None else "combinada fija",
