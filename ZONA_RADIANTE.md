@@ -12,8 +12,13 @@ Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43
      (entra por arriba), tubo 10 al centro (sale al cabezal y al TLE).
    - 110 quemadores: 7 columnas × 8 niveles por pared (▽2665 a ▽9560 cada 985 mm), sin el
      nivel superior de la columna central → 55 por pared.
-   - **Supuestos** (por confirmar): separación entre las dos filas de tubos 0,20 m; piso
-     interior a ▽1875.
+   - Piso interior en +2400 (plano 4E-FO-F-623, vista A-A): quemadores entre 0,27 y 7,16 m
+     sobre el piso. **Supuesto** (por confirmar): separación entre filas de tubos 0,20 m.
+   - Quemadores John Zink PMS-3F de pared radiante (reemplazo 2010): en las 3 columnas
+     centrales el modelo de menor capacidad (normal 0,556 MMBtu/h PCS, máx. 0,694), en las 4
+     externas 0,694 (máx. 0,867); mínimo 0,370 en ambos. Ese es el reparto por defecto
+     (`g["carga_quemadores"]`). `liberacion_quemador(P_psig, fila)` da la liberación por
+     quemador desde la presión de gas con la curva del fabricante (leída del gráfico).
 2. **Zonas**: 7 × 9 zonas de gas (una por columna de quemadores y nivel), paredes, piso,
    techo y 40 tubos × 8 bandas de altura.
 3. **Áreas de intercambio directo por Monte Carlo**, una sola vez por geometría (se guardan en
@@ -26,7 +31,9 @@ Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43
    Plehiers, Reyniers y Froment 1990).
 6. **Balances de energía** por zona: radiación, convección (h = 15 W/m²K en tubos, 10 en
    paredes), combustión (PCI liberado en la zona de cada quemador; reparto por quemador
-   editable: `reparto_quemadores`), humos en flujo pistón hacia arriba por columna, pérdida
+   editable: `reparto_quemadores`; `fraccion_llama_pared` pasa parte de ese calor
+   directamente a la pared donde está el quemador, como la llama en disco del quemador de
+   pared radiante), humos en flujo pistón hacia arriba por columna, pérdida
    por paredes (U = 1,5 W/m²K al ambiente).
 7. **Acople con el serpentín** (`acoplar_serpentin`): el ciclo (`ciclo.resolver_condiciones_objetivo`)
    busca el flux medio y la presión de entrada que dan la COT; el serpentín da la piel de cada
@@ -41,14 +48,22 @@ Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43
 | Caso | Resultado | Referencia |
 |---|---|---|
 | Horno de Plehiers y Froment (Tabla I, USF, 30,4 MW), pieles impuestas 820→930 °C | eficiencia 40,0 % | 40,7 % |
-| Diseño KTI acoplado al serpentín (17 884 lb/h etano, S/F 0,4, crossover 1184 °F, COT 1553 °F) | fuego 70,9 MMBtu/h; eficiencia 40,7 %; humos al tope 2070 °F; P entrada 31,3 psig | 69,38 MMBtu/h; 40,2 %; 2080 °F; 30,15 psig |
+| Diseño KTI acoplado al serpentín (17 884 lb/h etano, S/F 0,4, crossover 1184 °F, COT 1553 °F), reparto de quemadores PMS-3F, piso +2400, `fraccion_llama_pared` = 0 | fuego 71,8 MMBtu/h; eficiencia 40,3 %; humos al tope 2080 °F; P entrada 31,3 psig | 69,38 MMBtu/h; 40,2 %; 2080 °F; 30,15 psig |
+| Igual, `fraccion_llama_pared` = 0,3 / 0,5 | eficiencia 44,9 / 47,8 %; humos 1930 / 1834 °F; pared máx. 2334 / 2429 °F | — |
+
+Sensibilidad: la forma del flux por tubo casi no cambia con la fracción de llama en la pared
+(tubo 1 ≈ 89 kW/m², tubo 10 ≈ 55 kW/m²); lo que cambia es la eficiencia y la temperatura
+de humos. Con 9 niveles de zonas, la cota del piso (▽1875 o +2400) no cambia el resultado
+porque cada nivel de quemadores sigue en su zona; con 18 niveles la eficiencia va de 39,9 %
+(▽1875) a 42,0 % (+2400).
 
 Diferencias conocidas:
 - La piel máxima limpia da 1746 °F frente a 1885 °F calculados por KTI (KTI usa otro
   coeficiente interno y un margen de diseño); y la conversión del modelo con la COT de diseño
   es mayor que el 60 % de KTI (cinética, ver AJUSTE_K5.md).
 - La temperatura máxima del gas es más alta que en el artículo porque el calor de cada
-  quemador se libera en una sola zona (sin cono de llama ni mezcla lateral).
+  quemador se libera en una sola zona (sin mezcla lateral). Con `fraccion_llama_pared` baja
+  el gas y sube la pared; su valor se calibra con una corrida real.
 
 ## Uso
 
@@ -66,7 +81,9 @@ r2 = fb.acoplar_serpentin(ent, g=g, COT_F=1553, reparto_quemadores=reparto)
 
 ## Pendiente
 
-- Confirmar la separación entre filas de tubos y la cota del piso.
+- Confirmar la separación entre filas de tubos.
+- Calibrar `fraccion_llama_pared` con una corrida real (flujo de gas combustible y
+  temperatura en el tope de la radiante).
 - Validar con una corrida real (gas combustible, O2, temperatura en el tope de la radiante y
   en chimenea, pieles por pirómetro, quemadores en servicio).
 - Acoplar la zona convectiva (bancos HTCC, HPSS, BFW y precalentador) para cerrar el balance

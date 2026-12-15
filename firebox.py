@@ -67,7 +67,29 @@ def coeficientes_absorcion(p_H2O_CO2_atm):
 # --------------------------------------------------------------------------------------
 # Geometría
 # --------------------------------------------------------------------------------------
-def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=1875.0):
+# Quemadores John Zink PMS-3F "radiant wall" (reemplazo 2010, hojas 9109199-801/802 y planos
+# 9109199-601/602): liberación por quemador en MMBtu/h (PCS), filas externas y centrales.
+QUEMADOR_PMS3F = {
+    "externa": dict(normal=0.694, maximo=0.867, minimo=0.370),
+    "central": dict(normal=0.556, maximo=0.694, minimo=0.370),
+}
+# Curvas capacidad-presión del fabricante (gas A, PCS 1066 Btu/scf), leídas del gráfico
+# (±0,02 MMBtu/h): presión de gas [psig] → liberación [MMBtu/h PCS].
+CURVA_PMS3F = {
+    "externa": ([5.3, 10.0, 15.0, 20.0, 25.0, 29.7], [0.37, 0.50, 0.61, 0.70, 0.79, 0.867]),
+    "central": ([9.3, 15.0, 20.0, 25.0, 29.9], [0.37, 0.46, 0.54, 0.62, 0.694]),
+}
+
+
+def liberacion_quemador(P_gas_psig, fila="externa"):
+    """Liberación de calor por quemador [MMBtu/h, PCS] a una presión de gas dada, según la
+    curva del fabricante (gas de diseño A). Fuera del rango de la curva se extrapola lineal."""
+    from scipy.interpolate import interp1d
+    P, Q = CURVA_PMS3F[fila]
+    return float(interp1d(P, Q, fill_value="extrapolate")(P_gas_psig))
+
+
+def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2400.0):
     """
     Cámara de un horno H-4100 (celda KTI): datos de la hoja KTI y de los planos de
     quemadores 4E-FO-F-646/647.
@@ -79,7 +101,10 @@ def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=1875.
     - Serpentines A y C en la fila 1, B y D en la fila 2 (desplazada medio paso). En cada
       fila el tubo 1 está en el extremo y el 10 al centro (salida central al TLE).
     - 110 quemadores: 7 columnas × 8 niveles por pared, sin el nivel superior de la
-      columna central (55 por pared).
+      columna central (55 por pared). Piso interior en +2400 (plano 4E-FO-F-623, vista A-A).
+    - Quemadores John Zink PMS-3F de pared radiante: las 3 columnas centrales llevan el
+      modelo de menor capacidad (normal 0,556 frente a 0,694 MMBtu/h de las externas);
+      "carga_quemadores" da ese reparto de diseño.
     """
     L = (25 + 1 / 12) * FT
     W = (5 + 11 / 12) * FT
@@ -113,8 +138,10 @@ def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=1875.
                     continue
                 quemadores.append(((c - desfase_ejes) / 1000.0, y_pared, (n - cota_piso_mm) / 1000.0,
                                    pared, c in (3180, 4080, 4980)))
+    carga = [QUEMADOR_PMS3F["central" if q[4] else "externa"]["normal"] for q in quemadores]
     return dict(L=L, W=W, H=H, nx=nx, nz=nz, n_bandas=n_bandas_tubo, tubos=tubos,
                 z0_tubo=z0_tubo, L_tubo=L_tubo, quemadores=quemadores,
+                carga_quemadores=carga, tipo_quemador="pared_radiante",
                 descripcion="H-4100 (KTI), una cámara de 4 serpentines")
 
 
@@ -446,13 +473,21 @@ def _entalpia_aire(comb, T_aire):
 def simular_firebox(g, T_tubos, Q_fuego_W, reparto_quemadores=None, gas_combustible=None,
                     exceso_aire=0.15, T_aire_K=303.15, eps_tubo=0.95, eps_pared=0.60,
                     h_tubo=15.0, h_pared=10.0, U_perdida=1.5, T_amb_K=303.15,
-                    directas=None, rayos_sup=3000, rayos_gas=20000, T0=None):
+                    directas=None, rayos_sup=3000, rayos_gas=20000, T0=None,
+                    fraccion_llama_pared=0.0):
     """
     Resuelve las temperaturas de gas y de pared y el flux a los tubos.
 
     T_tubos: temperatura de piel externa por zona de tubo (n_tubos × n_bandas, o escalar).
     Q_fuego_W: calor liberado (PCI) en la cámara [W].
-    reparto_quemadores: fracción del fuego por quemador (se normaliza); None = uniforme.
+    reparto_quemadores: fracción del fuego por quemador (se normaliza); None = el de diseño
+        de la geometría (g["carga_quemadores"]) o uniforme si no lo trae.
+    fraccion_llama_pared: fracción del calor de cada quemador que la llama entrega por
+        contacto a la zona de pared donde está montado. En un quemador de pared radiante
+        (PMS-3F) la llama se abre en disco sobre el refractario y lo calienta; el resto del
+        calor queda en los humos de la zona de gas. Es un parámetro de ajuste (no viene en
+        las hojas): 0 reproduce el diseño KTI (40 %, 2080 °F); 0,3 da ~45 % y 1930 °F. Se
+        debe calibrar con una corrida real (gas combustible y temperatura de puente).
     """
     z = Zonas(g)
     comb = gc.combustion(gas_combustible=gas_combustible, exceso_aire=exceso_aire)
@@ -475,13 +510,18 @@ def simular_firebox(g, T_tubos, Q_fuego_W, reparto_quemadores=None, gas_combusti
     pci = comb["PCI_kJ_mol"] * 1e3                                   # J/mol
     n_comb = Q_fuego_W / pci                                         # mol/s
     qs = g["quemadores"]
+    if reparto_quemadores is None:
+        reparto_quemadores = g.get("carga_quemadores")
     w = np.ones(len(qs)) if reparto_quemadores is None else np.asarray(reparto_quemadores, float)
     w = w / w.sum()
     fuego_zona = np.zeros(ng)                                         # mol/s de combustible
-    for (x, y, zq, pared, _), wi in zip(qs, w):
+    llama_pared = np.zeros(ns)                                        # W de la llama a la pared
+    for (x, y, zq, pared_q, _), wi in zip(qs, w):
         ix = min(int(x / g["L"] * nx), nx - 1)
         iz = min(max(int(zq / g["H"] * nz), 0), nz - 1)
         fuego_zona[z.gas(ix, iz)] += wi * n_comb
+        a0, _ = z.off["y0" if pared_q == 0 else "yW"]
+        llama_pared[a0 + z.gas(ix, iz)] += fraccion_llama_pared * wi * Q_fuego_W
     h_entra = pci / 1e3 + _entalpia_aire(comb, T_aire_K)             # kJ/mol comb.
     # Flujo pistón hacia arriba por columna
     flujo_sale = np.zeros(ng)
@@ -510,6 +550,11 @@ def simular_firebox(g, T_tubos, Q_fuego_W, reparto_quemadores=None, gas_combusti
         a0, _ = z.off[nombre]
         for ix in range(nx):
             vecino[a0 + ix] = z.gas(ix, izf)
+    # el calor que la llama da a la pared sale de la zona de gas del quemador
+    llama_cede_gas = np.zeros(ng)
+    for nombre in ("y0", "yW"):
+        a0, _ = z.off[nombre]
+        llama_cede_gas += llama_pared[a0:a0 + nx * nz]
     h_sup = np.where(z.es_tubo, h_tubo, h_pared)
     pared = ~z.es_tubo
     npar = pared.sum()
@@ -541,10 +586,11 @@ def simular_firebox(g, T_tubos, Q_fuego_W, reparto_quemadores=None, gas_combusti
                     kb = z.gas(ix, iz - 1)
                     entra[k] += flujo_sale[kb] * hT[kb] * 1e3
                 entra[k] += fuego_zona[k] * h_entra * 1e3
+        entra -= llama_cede_gas
         sale = flujo_sale * hT * 1e3
         bal_g = rad_g - conv_g + entra - sale
         perdida = np.where(pared, U_perdida * z.A * (Ts - T_amb_K), 0.0)
-        bal_s = rad_s + conv - perdida
+        bal_s = rad_s + conv - perdida + llama_pared
         if detalle:
             return dict(Tg=Tg, Ts=Ts, rad_s=rad_s, conv=conv, perdida=perdida, bal_g=bal_g, bal_s=bal_s, hT=hT)
         return np.concatenate([bal_g, bal_s[pared]]) / 1e4
