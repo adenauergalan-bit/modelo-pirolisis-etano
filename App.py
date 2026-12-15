@@ -258,12 +258,26 @@ with st.sidebar:
 
     st.header("Ciclo de corrida")
     st.caption(
-        "Mantiene la temperatura de salida (COT) y la presión de salida, acumula coque "
+        "Mantiene la COT o la conversión y la presión de salida, acumula coque "
         "y detiene la corrida al llegar a 1925 °F de piel o +5 psi en la entrada. "
         "Usa la carga, vapor, temperatura de entrada y composición de arriba."
     )
-    COT_F = st.number_input("Temperatura de salida COT [°F]", min_value=1300.0, max_value=1650.0,
-                            value=1520.0, step=5.0, format="%.1f")
+    politica = st.radio(
+        "Política de operación",
+        ["COT constante", "Conversión constante"],
+        help="COT constante: el fuego sostiene la COT y la conversión baja con el coque. "
+             "Conversión constante: el fuego se ajusta para sostener la conversión de etano "
+             "y la COT resulta (Plehiers, Reyniers y Froment, 1990).")
+    conv_constante = politica == "Conversión constante"
+    COT_F = st.number_input("Temperatura de salida COT [°F]" + (" (solo para el día 0)" if conv_constante else ""),
+                            min_value=1300.0, max_value=1650.0, value=1520.0, step=5.0, format="%.1f")
+    conv_obj = None
+    if conv_constante:
+        usar_conv_dia0 = st.checkbox("Usar la conversión del día 0 con esa COT", value=True,
+                                     help="Si se desmarca, se fija la conversión objetivo a mano.")
+        if not usar_conv_dia0:
+            conv_obj = st.number_input("Conversión de etano objetivo [%]", min_value=20.0, max_value=80.0,
+                                       value=60.0, step=0.5, format="%.1f")
     Pout_psia = st.number_input("Presión de salida [psia]", min_value=15.0, max_value=60.0,
                                 value=22.7, step=0.1, format="%.2f")
     paso_dias = st.number_input("Paso de tiempo [días]", min_value=1.0, max_value=15.0,
@@ -428,6 +442,8 @@ elif correr_ciclo:
                 etano_fresco_lb_h=(None if modo_carga.startswith("Carga combinada")
                                    else etano_fresco_horno / n_serp),
                 recuperacion_reciclo=recuperacion,
+                politica="conversion" if conv_constante else "COT",
+                conversion_obj_pct=conv_obj,
             )
             param_gas = {
                 "gas_combustible": gas_comp, "O2_humos_pct": O2_real, "O2_optimo_pct": O2_opt,
@@ -445,9 +461,15 @@ elif correr_ciclo:
         c1.metric("Fin de corrida [días]", f"{dia_fin:.0f}" if dia_fin is not None else f"> {dias_max:.0f}")
         c2.metric("Criterio", resumen["criterio"])
         c3.metric("Presión de entrada inicial [psia]", f"{Pa_to_psi(resumen['Pin_inicio_Pa']):.1f}")
+        if resumen["politica"] == "conversion":
+            st.caption(f"Conversión de etano fija en {resumen['conversion_obj_pct']:.2f} %; "
+                       f"COT {resumen['COT_inicio_K'] * 9 / 5 - 459.67:.1f} → "
+                       f"{resumen['COT_fin_K'] * 9 / 5 - 459.67:.1f} °F.")
 
         c4, c5, c6 = st.columns(3)
-        c4.metric("Conversión inicio → fin [%]",
+        c4.metric("COT inicio → fin [°F]" if resumen["politica"] == "conversion" else "Conversión inicio → fin [%]",
+                  f"{tabla['COT_K'].iloc[0] * 9 / 5 - 459.67:.1f} → {tabla['COT_K'].iloc[-1] * 9 / 5 - 459.67:.1f}"
+                  if resumen["politica"] == "conversion" else
                   f"{tabla['Conversion_pct'].iloc[0]:.1f} → {tabla['Conversion_pct'].iloc[-1]:.1f}")
         c5.metric("Etileno inicio → fin [lb/h]",
                   f"{tabla['Etileno_lb_h'].iloc[0]:.0f} → {tabla['Etileno_lb_h'].iloc[-1]:.0f}")
@@ -471,6 +493,26 @@ elif correr_ciclo:
             ax.set_title("Aumento de la presión de entrada", fontweight="bold")
             ax.set_xlabel("Días de corrida")
             ax.set_ylabel("psi")
+            ax.grid(True, alpha=0.25)
+            ax.legend()
+            st.pyplot(fig, clear_figure=True)
+
+        col3, col4 = st.columns(2)
+        with col3:
+            fig, ax = plt.subplots(figsize=(8, 5))
+            ax.plot(tabla["Dia"], tabla["COT_K"] * 9 / 5 - 459.67, marker="o", label="COT")
+            ax.set_title("Temperatura de salida (COT)", fontweight="bold")
+            ax.set_xlabel("Días de corrida")
+            ax.set_ylabel("°F")
+            ax.grid(True, alpha=0.25)
+            st.pyplot(fig, clear_figure=True)
+        with col4:
+            fig, ax = plt.subplots(figsize=(8, 5))
+            ax.plot(tabla["Dia"], tabla["Conversion_pct"], marker="o", label="Conversión de etano")
+            ax.plot(tabla["Dia"], tabla["Selectividad_C2H4_pct"], marker="s", label="Selectividad a etileno")
+            ax.set_title("Conversión y selectividad", fontweight="bold")
+            ax.set_xlabel("Días de corrida")
+            ax.set_ylabel("%")
             ax.grid(True, alpha=0.25)
             ax.legend()
             st.pyplot(fig, clear_figure=True)
