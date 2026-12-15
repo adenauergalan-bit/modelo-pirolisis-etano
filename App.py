@@ -1,7 +1,16 @@
+import importlib
 import io
 import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
+
+# Streamlit Cloud vuelve a ejecutar App.py tras cada push, pero puede dejar en memoria la
+# versión anterior de los módulos del modelo. Eso dio "simular_ciclo() got an unexpected
+# keyword argument" tras el PR 6. Se recargan en orden de dependencia en cada ejecución
+# (cuesta milisegundos).
+import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo
+for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo):
+    importlib.reload(_modulo)
 
 from motor_reactor import (
     resolver_reactor_core,
@@ -13,6 +22,7 @@ from motor_reactor import (
 from ciclo import simular_ciclo
 import azufre
 import gas_combustible as gc
+import economia as eco
 
 
 st.set_page_config(
@@ -277,9 +287,6 @@ with st.sidebar:
         recuperacion = st.number_input(
             "Etano no convertido que vuelve al horno [%]", min_value=0.0, max_value=100.0, value=100.0,
             step=0.5, format="%.1f", help="El resto se pierde en gas combustible o en el producto.") / 100.0
-        precio_gas = st.number_input("Precio del gas [USD/MMBtu PCI]", min_value=0.0, max_value=100.0,
-                                     value=float(gc.PARAMETROS_DEFECTO["precio_gas_USD_MMBtu"]),
-                                     step=0.25, format="%.2f", help="SUPUESTO: reemplazar con el precio de planta.")
         base_O2 = st.radio("Base del O2 medido en humos", ["húmeda", "seca"], horizontal=True)
         O2_real = st.number_input("O2 medido en humos [% mol]", min_value=0.2, max_value=10.0,
                                   value=float(gc.PARAMETROS_DEFECTO["O2_humos_pct"]), step=0.1, format="%.2f")
@@ -301,6 +308,28 @@ with st.sidebar:
             gas_comp[clave] = st.number_input(f"{clave} en el gas [% mol]", min_value=0.0, max_value=100.0,
                                               value=float(gc.GAS_DISENO_KTI.get(clave, 0.0)), step=0.1,
                                               format="%.2f", key=f"gas_{clave}")
+
+    with st.expander("Precios de carga, productos y gas"):
+        precios_ini = eco.cargar_precios()
+        st.caption("Valores de EJEMPLO genéricos" if precios_ini["origen"] == "ejemplo"
+                   else "Valores tomados de precios_locales.json (archivo local, no se publica)")
+        moneda = st.text_input("Moneda", value=precios_ini["moneda"])
+        precio_gas = st.number_input(f"Gas combustible [{moneda}/MMBtu PCI]", min_value=0.0, max_value=1e7,
+                                     value=float(precios_ini["gas_por_MMBtu"]), step=0.25, format="%.2f")
+        precios_t = {}
+        for prod in ["Etano", "Etileno", "Propileno", "Butadieno", "Propano"]:
+            precios_t[prod] = st.number_input(f"{prod} [{moneda}/t]", min_value=0.0, max_value=1e9,
+                                              value=float(precios_ini["por_tonelada"][prod]), step=10.0,
+                                              format="%.2f", key=f"precio_{prod}")
+        for prod, regla in [("Acetileno", "como etileno"), ("Hidrogeno", "como combustible"),
+                            ("Metano", "como combustible")]:
+            propio = precios_ini["por_tonelada"].get(prod)
+            usar = st.checkbox(f"{prod}: precio propio (si no, se valora {regla})", value=propio is not None,
+                               key=f"usar_precio_{prod}")
+            precios_t[prod] = (st.number_input(f"{prod} [{moneda}/t]", min_value=0.0, max_value=1e9,
+                                               value=float(propio or 0.0), step=10.0, format="%.2f",
+                                               key=f"precio_{prod}") if usar else None)
+        precios = {"moneda": moneda, "gas_por_MMBtu": precio_gas, "por_tonelada": precios_t}
 
     correr_ciclo = st.button("▶ Simular ciclo hasta decoking", use_container_width=True)
 
@@ -403,11 +432,12 @@ elif correr_ciclo:
             param_gas = {
                 "gas_combustible": gas_comp, "O2_humos_pct": O2_real, "O2_optimo_pct": O2_opt,
                 "base_O2": "seca" if base_O2 == "seca" else "humeda", "T_puente_F": T_puente,
-                "T_aire_F": T_aire, "perdida_paredes": perdida, "precio_gas_USD_MMBtu": precio_gas,
+                "T_aire_F": T_aire, "perdida_paredes": perdida, "precio_gas_por_MMBtu": precio_gas,
                 "serpentines_por_horno": n_serp, "recuperacion_reciclo": recuperacion,
                 "energia_separacion_MMBtu_t_reciclo": e_sep,
             }
             tabla, res_gas = gc.costo_ciclo(tabla, param_gas, dia_fin=resumen["dia_fin_corrida"])
+            tabla, res_eco = eco.margen_ciclo(tabla, precios, n_serp, dia_fin=resumen["dia_fin_corrida"])
 
         st.subheader("Resultado del ciclo")
         c1, c2, c3 = st.columns(3)
@@ -460,12 +490,12 @@ elif correr_ciclo:
         g1.metric("Eficiencia radiante real / óptima [%]",
                   f"{res_gas['eficiencia_radiante_real_pct']:.1f} / {res_gas['eficiencia_radiante_optima_pct']:.1f}")
         g2.metric("Línea base [MMBtu/t etileno]", f"{res_gas['linea_base_MMBtu_t']:.2f}")
-        g3.metric("Costo del gas en la corrida [USD]", f"{res_gas['costo_gas_total_USD']:,.0f}")
-        g4.metric("Sobrecosto sobre la línea base [USD]", f"{res_gas['costo_exceso_total_USD']:,.0f}")
+        g3.metric(f"Costo del gas en la corrida [{moneda}]", f"{res_gas['costo_gas_total']:,.0f}")
+        g4.metric(f"Sobrecosto sobre la línea base [{moneda}]", f"{res_gas['costo_exceso_total']:,.0f}")
         desglose = pd.DataFrame({
             "Causa": list(res_gas["exceso_por_causa_MMBtu"].keys()),
             "MMBtu en la corrida": list(res_gas["exceso_por_causa_MMBtu"].values()),
-            "USD en la corrida": list(res_gas["exceso_por_causa_USD"].values()),
+            f"{moneda} en la corrida": list(res_gas["exceso_por_causa_costo"].values()),
         })
         st.dataframe(desglose.round(1), use_container_width=True)
         st.caption("Línea base provisional: día 0 de la corrida (tubos limpios) con el O2 óptimo. Al acoplar "
@@ -484,6 +514,16 @@ elif correr_ciclo:
         ax.grid(True, alpha=0.25)
         ax.legend(loc="upper left")
         st.pyplot(fig, clear_figure=True)
+
+        st.subheader(f"Margen de la corrida (por horno, {moneda})")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Valor de productos", f"{res_eco['valor_productos']:,.0f}")
+        m2.metric("Carga fresca", f"{res_eco['costo_carga_fresca']:,.0f}")
+        m3.metric("Gas combustible", f"{res_eco['costo_gas']:,.0f}")
+        m4.metric("Margen", f"{res_eco['margen']:,.0f}")
+        st.caption(f"Margen por día: {res_eco['margen_dia_0']:,.0f} al inicio → "
+                   f"{res_eco['margen_ultimo_dia']:,.0f} al final. Productos netos (salida − entrada); "
+                   "el etano no convertido vuelve por reciclo y solo se cobra el etano fresco.")
 
         st.dataframe(tabla, use_container_width=True)
         st.download_button(

@@ -215,7 +215,7 @@ PARAMETROS_DEFECTO = {
     "T_aire_F": 86.0,
     "humedad_aire_frac_mol": 0.02,
     "perdida_paredes": PERDIDA_PAREDES_DEFECTO,
-    "precio_gas_USD_MMBtu": 5.0,   # SUPUESTO: reemplazar con el precio real de planta
+    "precio_gas_por_MMBtu": 5.0,   # EJEMPLO en USD/MMBtu PCI; el precio de planta va como entrada (ver economia.py)
     "serpentines_por_horno": SERPENTINES_POR_HORNO,
     "recuperacion_reciclo": 1.0,
     # Gancho: energía de separación (torres, refrigeración) por tonelada de etano reciclado,
@@ -224,6 +224,17 @@ PARAMETROS_DEFECTO = {
 }
 
 W_A_BTU_H = 3.412141633
+
+
+def integrar_en_dias(tabla, columna, dia_fin=None):
+    """Integral en días de una columna de la tabla del ciclo (trapecios), cortada en dia_fin."""
+    d = tabla["Dia"].to_numpy(dtype=float)
+    d_fin = d[-1] if dia_fin is None else min(float(dia_fin), d[-1])
+    if len(d) < 2 or d_fin <= d[0]:
+        return 0.0
+    malla = np.linspace(d[0], d_fin, 400)
+    v = np.interp(malla, d, tabla[columna].to_numpy(dtype=float))
+    return float(np.sum(0.5 * (v[1:] + v[:-1]) * np.diff(malla)))
 
 
 def costo_ciclo(tabla, parametros=None, T_puente_por_dia=None, linea_base_MMBtu_t=None, dia_fin=None):
@@ -290,20 +301,16 @@ def costo_ciclo(tabla, parametros=None, T_puente_por_dia=None, linea_base_MMBtu_
     t["Exceso_total_MMBtu_h"] = t[causas].sum(axis=1)
     t["Gas_por_t_etileno_MMBtu_t"] = t["Gas_quemado_MMBtu_h"] / (P / 2204.62)
 
-    precio = p["precio_gas_USD_MMBtu"]
-    t["Costo_gas_USD_d"] = t["Gas_quemado_MMBtu_h"] * 24.0 * precio
-    t["Costo_exceso_USD_d"] = t["Exceso_total_MMBtu_h"] * 24.0 * precio
+    precio = p.get("precio_gas_USD_MMBtu", p["precio_gas_por_MMBtu"])   # nombre anterior aceptado
+    t["Costo_gas_d"] = t["Gas_quemado_MMBtu_h"] * 24.0 * precio
+    t["Costo_exceso_d"] = t["Exceso_total_MMBtu_h"] * 24.0 * precio
 
     # Acumulados en la corrida (trapecios en días); cada fila vale hasta la siguiente
     d_tab = t["Dia"].to_numpy(dtype=float)
     d_fin = d_tab[-1] if dia_fin is None else min(float(dia_fin), d_tab[-1])
-    malla = np.linspace(d_tab[0], d_fin, 400)
 
     def integral(col):
-        if len(d_tab) < 2 or d_fin <= d_tab[0]:
-            return 0.0
-        v = np.interp(malla, d_tab, t[col].to_numpy(dtype=float))
-        return float(np.sum(0.5 * (v[1:] + v[:-1]) * np.diff(malla)))
+        return integrar_en_dias(t, col, dia_fin)
 
     resumen = {
         "PCI_gas_BTU_lb": pci_btu_lb,
@@ -314,11 +321,11 @@ def costo_ciclo(tabla, parametros=None, T_puente_por_dia=None, linea_base_MMBtu_
         "dias": float(d_fin - dia0),
         "gas_total_MMBtu": 24.0 * integral("Gas_quemado_MMBtu_h"),
         "etileno_total_t": integral("Etileno_neto_t_d"),
-        "costo_gas_total_USD": integral("Costo_gas_USD_d"),
-        "costo_exceso_total_USD": integral("Costo_exceso_USD_d"),
+        "costo_gas_total": integral("Costo_gas_d"),
+        "costo_exceso_total": integral("Costo_exceso_d"),
         "exceso_por_causa_MMBtu": {c.replace("_MMBtu_h", ""): 24.0 * integral(c) for c in causas},
-        "exceso_por_causa_USD": {c.replace("_MMBtu_h", ""): 24.0 * precio * integral(c) for c in causas},
-        "precio_gas_USD_MMBtu": precio,
+        "exceso_por_causa_costo": {c.replace("_MMBtu_h", ""): 24.0 * precio * integral(c) for c in causas},
+        "precio_gas_por_MMBtu": precio,
         "serpentines_por_horno": n,
     }
     return t, resumen
