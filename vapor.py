@@ -13,14 +13,14 @@ Balance de energía (agua):    Q_BFW + Q_TLE = vapor·(h_g − h_BFW) + purga·(
 Vapor teórico: el que resulta de ese balance con el Q_TLE del lado proceso (efluente de la COT
 a la salida del TLE) y el Q_BFW de la convectiva. Para que sea consistente, la convectiva se
 vuelve a resolver con BFW = vapor/(1 − purga) y HPSS = vapor teórico (la radiante y el HTCC no
-cambian, porque están aguas arriba del HPSS en el recorrido de los humos).
+cambian, porque están aguas arriba del HPSS en el recorrido del flue gas).
 
 Eficiencia de recuperación por banco (tres medidas):
-  - % del fuego: Q_banco / fuego (la suma de los cuatro es la eficiencia de la convectiva;
+  - % de la energía liberada: Q_banco / energía liberada (PCI) (la suma de los cuatro es la eficiencia de la convectiva;
     KTI: 46,7 % de diseño).
-  - Recuperación del calor de humos: Q_banco / calor de los humos que entran al banco,
-    referido a la temperatura ambiente (qué parte de lo que queda en los humos toma el banco).
-  - Efectividad: Q_banco / Q máximo posible, con Q máximo = humos enfriados hasta la
+  - Recuperación del calor del flue gas: Q_banco / calor del flue gas que entra al banco,
+    referido a la temperatura ambiente (qué parte de lo que queda en el flue gas toma el banco).
+  - Efectividad: Q_banco / Q máximo posible, con Q máximo = flue gas enfriado hasta la
     temperatura de entrada del fluido del banco (criterio de intercambiador).
 """
 
@@ -73,30 +73,30 @@ def eficiencia_bancos(res, conv=None):
         filas.append({
             "Banco": NOMBRES_BANCO[nombre],
             "Duty [MMBtu/h]": Q * BTU_H_POR_W / 1e6,
-            "% del fuego": 100 * Q / Q_f,
-            "Humos entra [°F]": cv.K_a_F(Tg_in), "Humos sale [°F]": cv.K_a_F(Tg_out),
+            "% de la energía liberada": 100 * Q / Q_f,
+            "Flue gas entra [°F]": cv.K_a_F(Tg_in), "Flue gas sale [°F]": cv.K_a_F(Tg_out),
             "Fluido entra [°F]": cv.K_a_F(Tp_in), "Fluido sale [°F]": cv.K_a_F(b["T_proc_sale_K"]),
             "Fracción de vapor a la salida": b.get("x_sale", 0.0),
-            "Recuperación del calor de humos [%]": 100 * Q / disp,
+            "Recuperación del calor del flue gas [%]": 100 * Q / disp,
             "Efectividad [%]": 100 * Q / q_max,
         })
     tab = pd.DataFrame(filas)
     Q_rad = res["radiante"]["firebox"]["Q_absorbido_W"]
     Q_conv = conv["Q_total_W"]
     tot = {"Banco": "TOTAL convectiva", "Duty [MMBtu/h]": Q_conv * BTU_H_POR_W / 1e6,
-           "% del fuego": 100 * Q_conv / Q_f,
-           "Humos entra [°F]": tab["Humos entra [°F]"].iloc[0], "Humos sale [°F]": tab["Humos sale [°F]"].iloc[-1],
-           "Recuperación del calor de humos [%]": 100 * Q_conv / _calor_humos_W(
+           "% de la energía liberada": 100 * Q_conv / Q_f,
+           "Flue gas entra [°F]": tab["Flue gas entra [°F]"].iloc[0], "Flue gas sale [°F]": tab["Flue gas sale [°F]"].iloc[-1],
+           "Recuperación del calor del flue gas [%]": 100 * Q_conv / _calor_humos_W(
                m_h, Cp_g, conv["HTCC"]["T_humos_K"][0], T_amb)}
     tab = pd.concat([tab, pd.DataFrame([tot])], ignore_index=True)
     resumen = pd.DataFrame([
-        {"Concepto": "Fuego (PCI)", "Valor": Q_f * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
+        {"Concepto": "Energía liberada (PCI)", "Valor": Q_f * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
         {"Concepto": "Absorbido en la radiante", "Valor": Q_rad * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
         {"Concepto": "Absorbido en la convectiva", "Valor": Q_conv * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
         {"Concepto": "Eficiencia radiante", "Valor": 100 * Q_rad / Q_f, "Unidad": "%"},
-        {"Concepto": "Eficiencia convectiva (% del fuego)", "Valor": 100 * Q_conv / Q_f, "Unidad": "%"},
+        {"Concepto": "Eficiencia convectiva (% de la energía liberada)", "Valor": 100 * Q_conv / Q_f, "Unidad": "%"},
         {"Concepto": "Eficiencia global", "Valor": 100 * (Q_rad + Q_conv) / Q_f, "Unidad": "%"},
-        {"Concepto": "Pérdida por chimenea + paredes", "Valor": 100 * (1 - (Q_rad + Q_conv) / Q_f), "Unidad": "%"},
+        {"Concepto": "Pérdida por chimenea (flue gas) + paredes", "Valor": 100 * (1 - (Q_rad + Q_conv) / Q_f), "Unidad": "%"},
         {"Concepto": "Temperatura de chimenea", "Valor": cv.K_a_F(conv["T_chimenea_K"]), "Unidad": "°F"},
     ])
     return tab, resumen

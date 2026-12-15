@@ -346,8 +346,8 @@ with st.sidebar:
     politica = st.radio(
         "Política de operación",
         ["COT constante", "Conversión constante"],
-        help="COT constante: el fuego sostiene la COT y la conversión baja con el coque. "
-             "Conversión constante: el fuego se ajusta para sostener la conversión de etano "
+        help="COT constante: la energía de combustión sostiene la COT y la conversión baja con el coque. "
+             "Conversión constante: la energía de combustión se ajusta para sostener la conversión de etano "
              "y la COT resulta (Plehiers, Reyniers y Froment, 1990).")
     conv_constante = politica == "Conversión constante"
     COT_F = st.number_input("Temperatura de salida COT [°F]" + (" (solo para el día 0)" if conv_constante else ""),
@@ -382,18 +382,21 @@ with st.sidebar:
         recuperacion = st.number_input(
             "Etano no convertido que vuelve al horno [%]", min_value=0.0, max_value=100.0, value=100.0,
             step=0.5, format="%.1f", help="El resto se pierde en gas combustible o en el producto.") / 100.0
-        base_O2 = st.radio("Base del O2 medido en humos", ["húmeda", "seca"], horizontal=True)
-        O2_real = st.number_input("O2 medido en humos [% mol]", min_value=0.2, max_value=10.0,
+        base_O2 = st.radio("Base del O2 medido en el flue gas", ["húmeda", "seca"], horizontal=True)
+        O2_real = st.number_input("O2 medido en el flue gas [% mol]", min_value=0.2, max_value=10.0,
                                   value=float(gc.PARAMETROS_DEFECTO["O2_humos_pct"]), step=0.1, format="%.2f")
         O2_opt = st.number_input("O2 óptimo para la línea base [% mol]", min_value=0.2, max_value=10.0,
                                  value=float(gc.PARAMETROS_DEFECTO["O2_optimo_pct"]), step=0.1, format="%.2f")
-        T_puente = st.number_input("Temperatura de humos al tope de la cámara [°F]", min_value=1400.0,
+        T_puente = st.number_input("Temperatura del flue gas al tope de la cámara (bridgewall) [°F]", min_value=1400.0,
                                    max_value=2600.0, value=gc.T_PUENTE_DISENO_F, step=10.0, format="%.0f",
                                    help="Diseño KTI 2080 °F. Al acoplar la zona radiante saldrá del modelo.")
         T_aire = st.number_input("Temperatura del aire de combustión [°F]", min_value=0.0, max_value=800.0,
                                  value=float(gc.PARAMETROS_DEFECTO["T_aire_F"]), step=5.0, format="%.0f")
-        perdida = st.number_input("Pérdida por paredes de la cámara [% del PCI]", min_value=0.0, max_value=10.0,
-                                  value=100.0 * gc.PERDIDA_PAREDES_DEFECTO, step=0.5, format="%.1f") / 100.0
+        perdida = st.number_input("Pérdida de calor por paredes de la cámara [% de la energía liberada]", min_value=0.0, max_value=10.0,
+                                  value=100.0 * gc.PERDIDA_PAREDES_DEFECTO, step=0.5, format="%.1f",
+                                  help="Calor que se escapa a través del refractario de la cámara radiante, como "
+                                       "porcentaje de la energía liberada por el gas combustible (base PCI = poder "
+                                       "calorífico inferior, LHV). Valor típico 1-2 %.") / 100.0
         e_sep = st.number_input("Energía de separación del reciclo [MMBtu/t de etano reciclado]",
                                 min_value=0.0, max_value=50.0, value=0.0, step=0.5, format="%.2f",
                                 help="Torres y refrigeración por etano reciclado extra. 0 = no se contabiliza.")
@@ -409,7 +412,7 @@ with st.sidebar:
         st.caption("Valores de EJEMPLO genéricos" if precios_ini["origen"] == "ejemplo"
                    else "Valores tomados de precios_locales.json (archivo local, no se publica)")
         moneda = st.text_input("Moneda", value=precios_ini["moneda"])
-        precio_gas = st.number_input(f"Gas combustible [{moneda}/MMBtu PCI]", min_value=0.0, max_value=1e7,
+        precio_gas = st.number_input(f"Gas combustible [{moneda}/MMBtu, base PCI (poder calorífico inferior)]", min_value=0.0, max_value=1e7,
                                      value=float(precios_ini["gas_por_MMBtu"]), step=0.25, format="%.2f")
         precios_t = {}
         for prod in ["Etano", "Etileno", "Propileno", "Butadieno", "Propano"]:
@@ -565,11 +568,11 @@ if correr:
             dp_tot = inf["caida_presion_resumen"].loc[0, "psi"]
             ci1.metric("Caída de presión del serpentín [psi]", f"{dp_tot:.2f}")
             if inf["camara"] is not None:
-                ci2.metric("Fuego requerido [MMBtu/h PCI]", f"{inf['camara'].loc[2, 'Valor']:.1f}")
+                ci2.metric("Energía liberada requerida [MMBtu/h, PCI]", f"{inf['camara'].loc[2, 'Valor']:.1f}")
                 ci3.metric("Gas combustible estimado [lb/h]", f"{inf['camara'].loc[5, 'Valor']:,.0f}")
             cierre_e = inf["balance_energia"].iloc[-1]["% del calor absorbido"]
             st.caption(f"Cierre del balance de energía del serpentín: {cierre_e:+.2f} % del calor absorbido. "
-                       "El fuego usa el O2, el gas combustible y la temperatura de humos de la sección "
+                       "La energía liberada usa el O2, el gas combustible y la temperatura del flue gas de la sección "
                        "'Reciclo de etano y gas combustible'.")
             st.download_button(
                 label="⬇ Descargar informe completo de la operación (Excel)",
