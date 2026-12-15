@@ -9,9 +9,9 @@ así que los flujos y calores del horno son los del serpentín por n_serpentines
 Balance de energía del serpentín: entalpía de gas ideal (calor de formación a 25 °C + calor
 sensible, Smith-Van Ness-Abbott, tabla C.1) a la entrada y a la salida, frente al calor
 absorbido que el modelo integra a lo largo del serpentín. El cierre muestra la consistencia
-entre estas propiedades y las del modelo. Cámara: el fuego se estima con la eficiencia
+entre estas propiedades y las del modelo. Cámara: la energía liberada se estima con la eficiencia
 radiante del balance de la cámara (gas_combustible.eficiencia_radiante), con el O2, el gas y
-la temperatura de humos que se den.
+la temperatura del flue gas que se den.
 """
 
 import io
@@ -134,14 +134,14 @@ def balance_energia(df, e, c, n_serp, combustion_kw=None):
         camara = pd.DataFrame([
             {"Concepto": "Calor absorbido en la radiante (horno)", "Valor": Q_horno * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
             {"Concepto": "Eficiencia radiante (balance de cámara)", "Valor": 100 * eta, "Unidad": "%"},
-            {"Concepto": "Fuego requerido (PCI)", "Valor": fuego * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
-            {"Concepto": "Pérdida en humos al tope de la cámara", "Valor": fuego * comb["fraccion_humos"] * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
-            {"Concepto": "Pérdida por paredes", "Valor": fuego * perdida * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
+            {"Concepto": "Energía liberada requerida (PCI)", "Valor": fuego * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
+            {"Concepto": "Calor que sale con el flue gas al tope de la cámara", "Valor": fuego * comb["fraccion_humos"] * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
+            {"Concepto": "Pérdida de calor por paredes (refractario)", "Valor": fuego * perdida * BTU_H_POR_W / 1e6, "Unidad": "MMBtu/h"},
             {"Concepto": "Gas combustible", "Valor": gas_lb_h, "Unidad": "lb/h"},
             {"Concepto": "PCI del gas", "Valor": comb["PCI_BTU_lb"], "Unidad": "Btu/lb"},
             {"Concepto": "Exceso de aire", "Valor": 100 * comb["exceso_aire"], "Unidad": "%"},
-            {"Concepto": "O2 en humos (húmedo)", "Valor": comb["O2_humos_humedo_pct"], "Unidad": "% mol"},
-            {"Concepto": "Temperatura de humos al tope (supuesta)", "Valor": T_puente_F, "Unidad": "°F"},
+            {"Concepto": "O2 en el flue gas (base húmeda)", "Valor": comb["O2_humos_humedo_pct"], "Unidad": "% mol"},
+            {"Concepto": "Temperatura del flue gas al tope (supuesta)", "Valor": T_puente_F, "Unidad": "°F"},
         ])
     return tab, camara
 
@@ -215,7 +215,7 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
         ("Días de operación (coque)", float(entradas.get("dias_operacion", 0.0)), "d"),
     ]
     if camara is not None:
-        res += [("Fuego requerido (PCI)", float(camara.loc[2, "Valor"]), "MMBtu/h"),
+        res += [("Energía liberada requerida (PCI)", float(camara.loc[2, "Valor"]), "MMBtu/h"),
                 ("Gas combustible estimado", float(camara.loc[5, "Valor"]), "lb/h"),
                 ("Eficiencia radiante", float(camara.loc[1, "Valor"]), "%")]
     if dmds_L_h is not None:
@@ -226,7 +226,7 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
     if convectiva_vapor is not None:
         rv = convectiva_vapor["resumen"].set_index("Concepto")["Valor"]
         vv = convectiva_vapor["vapor"].set_index("Concepto")["Valor"]
-        res += [("Horno completo: eficiencia convectiva (% del fuego)", float(rv["Eficiencia convectiva (% del fuego)"]), "%"),
+        res += [("Horno completo: eficiencia convectiva (% de la energía liberada)", float(rv["Eficiencia convectiva (% de la energía liberada)"]), "%"),
                 ("Horno completo: eficiencia global", float(rv["Eficiencia global"]), "%"),
                 ("Horno completo: temperatura de chimenea", float(rv["Temperatura de chimenea"]), "°F"),
                 ("Vapor HP teórico", float(vv["Vapor HP teórico"]), "lb/h")]
