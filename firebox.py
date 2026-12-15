@@ -89,7 +89,7 @@ def liberacion_quemador(P_gas_psig, fila="externa"):
     return float(interp1d(P, Q, fill_value="extrapolate")(P_gas_psig))
 
 
-def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2400.0):
+def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2150.0):
     """
     Cámara de un horno H-4100 (celda KTI): datos de la hoja KTI y de los planos de
     quemadores 4E-FO-F-646/647.
@@ -101,7 +101,8 @@ def geometria_kti(nx=7, nz=9, n_bandas_tubo=8, dy_filas=0.20, cota_piso_mm=2400.
     - Serpentines A y C en la fila 1, B y D en la fila 2 (desplazada medio paso). En cada
       fila el tubo 1 está en el extremo y el 10 al centro (salida central al TLE).
     - 110 quemadores: 7 columnas × 8 niveles por pared, sin el nivel superior de la
-      columna central (55 por pared). Piso interior en +2400 (plano 4E-FO-F-623, vista A-A).
+      columna central (55 por pared). Piso interior en +2150 (plano de refractario
+      DE.30408.00.23.001: piso de acero +1840 + 305 mm de refractario; 9209 mm hasta +11360).
     - Quemadores John Zink PMS-3F de pared radiante: las 3 columnas centrales llevan el
       modelo de menor capacidad (normal 0,556 frente a 0,694 MMBtu/h de las externas);
       "carga_quemadores" da ese reparto de diseño.

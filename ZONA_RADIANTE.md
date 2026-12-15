@@ -12,8 +12,9 @@ Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43
      (entra por arriba), tubo 10 al centro (sale al cabezal y al TLE).
    - 110 quemadores: 7 columnas × 8 niveles por pared (▽2665 a ▽9560 cada 985 mm), sin el
      nivel superior de la columna central → 55 por pared.
-   - Piso interior en +2400 (plano 4E-FO-F-623, vista A-A): quemadores entre 0,27 y 7,16 m
-     sobre el piso. **Supuesto** (por confirmar): separación entre filas de tubos 0,20 m.
+   - Piso interior en +2150 (plano de refractario DE.30408.00.23.001: acero del piso +1840
+     más 305 mm de refractario; 9209 mm hasta +11360): quemadores entre 0,52 y 7,41 m sobre
+     el piso. **Supuesto** (por confirmar): separación entre filas de tubos 0,20 m.
    - Quemadores John Zink PMS-3F de pared radiante (reemplazo 2010): en las 3 columnas
      centrales el modelo de menor capacidad (normal 0,556 MMBtu/h PCS, máx. 0,694), en las 4
      externas 0,694 (máx. 0,867); mínimo 0,370 en ambos. Ese es el reparto por defecto
@@ -48,7 +49,7 @@ Chem. Eng. Comm. 80, 81-99, y Rao, Plehiers y Froment (1988), Chem. Eng. Sci. 43
 | Caso | Resultado | Referencia |
 |---|---|---|
 | Horno de Plehiers y Froment (Tabla I, USF, 30,4 MW), pieles impuestas 820→930 °C | eficiencia 40,0 % | 40,7 % |
-| Diseño KTI acoplado al serpentín (17 884 lb/h etano, S/F 0,4, crossover 1184 °F, COT 1553 °F), reparto de quemadores PMS-3F, piso +2400, `fraccion_llama_pared` = 0 | fuego 71,8 MMBtu/h; eficiencia 40,3 %; humos al tope 2080 °F; P entrada 31,3 psig | 69,38 MMBtu/h; 40,2 %; 2080 °F; 30,15 psig |
+| Diseño KTI acoplado al serpentín (17 884 lb/h etano, S/F 0,4, crossover 1184 °F, COT 1553 °F), reparto de quemadores PMS-3F, piso +2400 (hoy +2150; mismas zonas), `fraccion_llama_pared` = 0 | fuego 71,8 MMBtu/h; eficiencia 40,3 %; humos al tope 2080 °F; P entrada 31,3 psig | 69,38 MMBtu/h; 40,2 %; 2080 °F; 30,15 psig |
 | Igual, `fraccion_llama_pared` = 0,3 / 0,5 | eficiencia 44,9 / 47,8 %; humos 1930 / 1834 °F; pared máx. 2334 / 2429 °F | — |
 
 Sensibilidad: la forma del flux por tubo casi no cambia con la fracción de llama en la pared
