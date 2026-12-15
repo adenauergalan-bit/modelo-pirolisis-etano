@@ -162,7 +162,8 @@ with st.sidebar:
     )
 
     FeH_lb_h = st.number_input(
-        "Flujo másico de carga [lb/h]",
+        "Flujo másico de carga por serpentín (coil) [lb/h]",
+        help="El modelo simula UN serpentín. Cada horno tiene 4 en paralelo.",
         min_value=1.0,
         max_value=1000000.0,
         value=4471.0,
@@ -238,11 +239,23 @@ with st.sidebar:
             "El DMDS cambia el coque solo si se indica la dosis de referencia "
             "(la dosis de planta con la que se calibró el coque)."
         )
-        dmds_ppm = st.number_input("DMDS inyectado [ppm masa sobre la carga]", min_value=0.0,
-                                   max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
-                                   format="%.1f",
-                                   help="~180 ppm = dosis equivalente estimada del H2S medido a la salida "
-                                        "de la T-4100 (ago-sep 2022). Confirmar con el caudal real.")
+        unidad_dmds = st.radio("Dosificación real de DMDS en", ["ppm masa sobre la carga", "kg/h por horno (4 serpentines)"],
+                               horizontal=True)
+        if unidad_dmds.startswith("kg/h"):
+            carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+            dmds_kg_h = st.number_input("DMDS inyectado por horno [kg/h]", min_value=0.0, max_value=200.0,
+                                        value=round(azufre.dmds_ppm_a_kg_h(azufre.DMDS_PPM_PLANTA_ESTIMADO,
+                                                                            carga_horno_kg_h), 2),
+                                        step=0.1, format="%.2f",
+                                        help="Se reparte por igual entre los 4 serpentines del horno.")
+            dmds_ppm = azufre.dmds_kg_h_a_ppm(dmds_kg_h, carga_horno_kg_h)
+            st.caption(f"Equivale a {dmds_ppm:.1f} ppm masa sobre {carga_horno_kg_h:,.0f} kg/h de carga del horno.")
+        else:
+            dmds_ppm = st.number_input("DMDS inyectado [ppm masa sobre la carga]", min_value=0.0,
+                                       max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
+                                       format="%.1f",
+                                       help="~180 ppm = dosis equivalente estimada del H2S medido a la salida "
+                                            "de la T-4100 (ago-sep 2022). Confirmar con el caudal real.")
         usar_ref = st.checkbox("Aplicar efecto del DMDS sobre el coque y el CO", value=False)
         dmds_ref = st.number_input("Dosis de referencia de la calibración [ppm masa]", min_value=0.0,
                                    max_value=500.0, value=float(azufre.DMDS_PPM_PLANTA_ESTIMADO), step=5.0,
@@ -253,6 +266,32 @@ with st.sidebar:
             azufrados_carga[clave] = st.number_input(
                 f"{clave} en la carga [ppm mol]", min_value=0.0, max_value=5000.0,
                 value=float(valor), step=0.5, format="%.2f", key=f"s_{clave}")
+
+    with st.expander("Dosificación óptima de DMDS: criterios (provisional)"):
+        st.caption("La dosis recomendada es la menor que mantiene pasivado el serpentín con la carga en su "
+                   "extremo BAJO de azufrados, sin pasar los límites aguas abajo con la carga en su extremo ALTO.")
+        cd = azufre.CRITERIOS_DOSIS_DEFECTO
+        col_a, col_b = st.columns(2)
+        rango_bajo = col_a.number_input("Azufrados de la carga, extremo bajo [× valores de arriba]",
+                                        min_value=0.0, max_value=50.0, value=float(cd["rango_carga"][0]), step=0.5)
+        rango_alto = col_b.number_input("Azufrados de la carga, extremo alto [× valores de arriba]",
+                                        min_value=0.0, max_value=50.0, value=float(cd["rango_carga"][1]), step=0.5,
+                                        help="3× ≈ máximo de H2S medido en la carga en 2022 (4.3 vs 1.4 ppm masa).")
+        criterios_dosis = {
+            "rango_carga": (rango_bajo, max(rango_alto, rango_bajo)),
+            "S_activo_min_ppmw": st.number_input("Mínimo de azufre activo para pasivar [ppm masa de S]",
+                                                 min_value=0.0, max_value=300.0, value=float(cd["S_activo_min_ppmw"]),
+                                                 step=1.0),
+            "margen_seguridad": st.number_input("Margen sobre el mínimo [%]", min_value=0.0, max_value=200.0,
+                                                value=100.0 * cd["margen_seguridad"], step=5.0) / 100.0,
+            "CS2_tiofeno_DMDS_max_ppmw": st.number_input(
+                "Máximo de CS2 + tiofeno que agrega el DMDS en la entrada del R-4100A [ppm masa]",
+                min_value=0.0, max_value=10.0, value=float(cd["CS2_tiofeno_DMDS_max_ppmw"]), step=0.05),
+            "CO_max_ppmmol": st.number_input("Máximo de CO en la entrada del R-4100A [ppm mol]", min_value=0.0,
+                                             max_value=2000.0, value=float(cd["CO_max_ppmmol"]), step=5.0),
+            "H2S_max_ppmw": st.number_input("Máximo de H2S a la torre cáustica [ppm masa]", min_value=0.0,
+                                            max_value=5000.0, value=float(cd["H2S_max_ppmw"]), step=10.0),
+        }
 
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
@@ -383,13 +422,59 @@ if correr:
 
         st.subheader("Azufrados en el efluente (estimación provisional)")
         res_s = azufre.resumen_desde_modelo(df, e, entradas_usuario)
-        st.dataframe(azufre.tabla_azufre(res_s), use_container_width=True)
+        st.dataframe(azufre.tabla_azufre(res_s, n_serpentines=4), use_container_width=True)
+        st.caption("Las concentraciones (ppm) no dependen del número de serpentines u hornos si todos reciben la misma dosis por unidad de carga; los flujos (g/h) sí.")
         cs1, cs2, cs3 = st.columns(3)
-        cs1.metric("Azufre que entra [g/h]", f"{res_s['S_total_entrada_g_h']:.1f}")
+        cs1.metric("Azufre que entra por horno [g/h]", f"{4.0 * res_s['S_total_entrada_g_h']:.0f}",
+                   help=f"{res_s['S_total_entrada_g_h']:.1f} g/h por serpentín × 4 serpentines")
         cs2.metric("Factor de coque por DMDS", f"{res_s['factor_coque']:.2f}")
         cs3.metric("CO estimado [ppm mol]", f"{res_s['CO_estimado_ppmmol']:.0f}")
         st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "
                    "Reemplazar con cromatografías de planta.")
+
+        st.subheader("DMDS y azufrados a lo largo del serpentín (provisional)")
+        try:
+            perf_s, info_s = azufre.perfiles_azufre(df, e, entradas_usuario)
+            st.pyplot(azufre.fig_perfiles_azufre(perf_s, info_s), clear_figure=True)
+            if info_s["z_DMDS_99pct_m"] is not None:
+                st.caption(f"El DMDS se descompone al 99 % en los primeros {info_s['z_DMDS_99pct_m']:.1f} m "
+                           f"(~{info_s['T_DMDS_99pct_K'] - 273.15:.0f} °C). Esquema global de dos pasos: "
+                           "DMDS → CH3SH (cinética medida UGent) y CH3SH → H2S y menores (ajustado a planta 2022). "
+                           "Ver AZUFRADOS.md.")
+        except Exception as ex_s:
+            st.info(f"No se pudieron calcular los perfiles de azufrados: {ex_s}")
+
+        st.subheader("Dosificación de DMDS: real vs óptima y segura (provisional)")
+        opt = azufre.dosis_optima_desde_modelo(df, e, entradas_usuario, criterios_dosis)
+        carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+        rec = opt["dosis_recomendada_ppm"]
+        cd1, cd2, cd3 = st.columns(3)
+        cd1.metric("Dosis real [ppm masa]", f"{dmds_ppm:.1f}",
+                   help=f"{azufre.dmds_ppm_a_kg_h(dmds_ppm, carga_horno_kg_h):.2f} kg/h por horno")
+        if rec is not None:
+            cd2.metric("Dosis recomendada [ppm masa]", f"{rec:.1f}", delta=f"{rec - dmds_ppm:+.1f}",
+                       delta_color="off",
+                       help=f"{azufre.dmds_ppm_a_kg_h(rec, carga_horno_kg_h):.2f} kg/h por horno")
+            cd3.metric("Ventana segura [ppm masa]", f"{opt['dosis_min_ppm']:.0f} – {opt['dosis_max_ppm']:.0f}")
+            st.caption(f"Límite superior fijado por: {opt['restriccion_max']}. "
+                       f"Dosis real {'dentro' if opt['real_dentro_ventana'] else 'FUERA'} de la ventana. "
+                       f"Factor de coque de la recomendada frente a la real: "
+                       f"{opt.get('factor_coque_recomendada_vs_real', 1.0):.2f} (curva de literatura, acotada 0.5-2).")
+            import pandas as pd
+            filas = []
+            for nombre, clave in [("Real, carga promedio", "en_real_carga_promedio"),
+                                  ("Recomendada, carga baja", "en_recomendada_carga_baja"),
+                                  ("Recomendada, carga alta", "en_recomendada_carga_alta")]:
+                ev = opt[clave]
+                filas.append({"Caso": nombre, "S activo [ppm masa]": ev["S_activo_ppmw"],
+                              "H2S efluente [ppm masa]": ev["H2S_ppmw"],
+                              "CS2+tiofeno entrada R-4100A [ppm masa]": ev["CS2_tiofeno_R4100A_ppmw"],
+                              "CO entrada R-4100A [ppm mol]": ev["CO_ppmmol"]})
+            st.dataframe(pd.DataFrame(filas), use_container_width=True)
+        else:
+            cd2.metric("Dosis recomendada [ppm masa]", "sin ventana")
+        for aviso in opt["avisos"]:
+            st.warning(aviso)
 
         st.subheader("Balance de masa en extremos")
         st.dataframe(balance_df, use_container_width=True)
