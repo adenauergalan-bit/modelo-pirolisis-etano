@@ -8,9 +8,9 @@ import matplotlib.pyplot as plt
 # versión anterior de los módulos del modelo. Eso dio "simular_ciclo() got an unexpected
 # keyword argument" tras el PR 6. Se recargan en orden de dependencia en cada ejecución
 # (cuesta milisegundos).
-import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe, firebox, convectiva, horno, vapor
+import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe, firebox, convectiva, horno, vapor, limites
 for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe,
-                firebox, convectiva, horno, vapor):
+                firebox, convectiva, horno, vapor, limites):
     importlib.reload(_modulo)
 
 from motor_reactor import (
@@ -353,6 +353,17 @@ with st.sidebar:
         hc_purga = st.number_input("Purga del tambor [% del BFW]", min_value=0.0, max_value=20.0,
                                    value=100.0 * vapor.PURGA_DISENO, step=0.5, format="%.1f") / 100.0
 
+    with st.expander("Quemadores en servicio (límites de energía y flux)"):
+        n_q_ext = st.number_input(f"Quemadores externos en servicio (de {limites.N_EXTERNAS})", min_value=0,
+                                  max_value=limites.N_EXTERNAS, value=limites.N_EXTERNAS, step=1,
+                                  help="John Zink PMS-3F de las 4 columnas externas de cada pared: normal 0,694, "
+                                       "máximo 0,867 MMBtu/h PCS por quemador.")
+        n_q_cen = st.number_input(f"Quemadores centrales en servicio (de {limites.N_CENTRALES})", min_value=0,
+                                  max_value=limites.N_CENTRALES, value=limites.N_CENTRALES, step=1,
+                                  help="3 columnas centrales de cada pared: normal 0,556, máximo 0,694 MMBtu/h PCS.")
+        st.caption("Con ellos la app compara la energía que pide la COT con la capacidad de los quemadores "
+                   "y calcula la presión de cabezal necesaria.")
+
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
     st.header("Ciclo de corrida")
@@ -602,6 +613,33 @@ if correr:
             st.caption(f"Cierre del balance de energía del serpentín: {cierre_e:+.2f} % del calor absorbido. "
                        "La energía liberada usa el O2, el gas combustible y la temperatura del flue gas de la sección "
                        "'Reciclo de etano y gas combustible'.")
+            # Límites: flux de diseño y capacidad de los quemadores en servicio
+            if conv_vapor is not None:
+                energia_req = r_h["Q_fuego_W"] * 3.412141633e-6
+                fuente_e = "horno completo (firebox)"
+            elif inf["camara"] is not None:
+                energia_req = float(inf["camara"].loc[2, "Valor"])
+                fuente_e = "balance de la cámara con la temperatura del flue gas dada"
+            else:
+                energia_req = None
+            if energia_req is not None:
+                st.subheader("Límites de flux y de quemadores")
+                tab_lim, alertas = limites.evaluar(
+                    entradas_usuario["qz_BTU_h_ft2"], c.get("qz_perfil"), e["d"], e["de"], e["L"], energia_req,
+                    n_ext=int(n_q_ext), n_cen=int(n_q_cen), gas_combustible=gas_comp)
+                cl1, cl2, cl3 = st.columns(3)
+                cl1.metric("Flux medio externo [BTU/h·ft²]", f"{tab_lim.loc[1, 'Modelo']:,.0f}",
+                           help=f"Diseño KTI {limites.FLUX_DISENO_PROM_EXT:,.0f}")
+                cl2.metric("Energía requerida / máximo quemadores [%]", f"{tab_lim.loc[3, '% del límite']:.0f}")
+                cl3.metric("Presión de cabezal requerida [psig]", f"{tab_lim.loc[6, 'Modelo']:.1f}",
+                           help=f"Máximo de la curva {limites.P_CABEZAL_MAX_PSIG} psig")
+                for nivel, texto in alertas:
+                    {"error": st.error, "warning": st.warning}.get(nivel, st.info)(texto)
+                if not any(n in ("error", "warning") for n, _ in alertas):
+                    st.success("La COT pedida es alcanzable: flux y quemadores dentro de los límites de diseño.")
+                st.dataframe(tab_lim.round(1), use_container_width=True, hide_index=True)
+                st.caption(f"Energía requerida tomada del {fuente_e}. El qz del modelo es sobre la superficie "
+                           "interna; la hoja KTI da el flux sobre la externa (se convierte con d_int/d_ext).")
             st.download_button(
                 label="⬇ Descargar informe completo de la operación (Excel)",
                 data=inf_bytes,
