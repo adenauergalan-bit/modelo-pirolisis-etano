@@ -8,8 +8,9 @@ import matplotlib.pyplot as plt
 # versión anterior de los módulos del modelo. Eso dio "simular_ciclo() got an unexpected
 # keyword argument" tras el PR 6. Se recargan en orden de dependencia en cada ejecución
 # (cuesta milisegundos).
-import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe
-for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe):
+import motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe, firebox, convectiva, horno, vapor
+for _modulo in (motor_reactor, azufre, reciclo, gas_combustible, economia, ciclo, informe,
+                firebox, convectiva, horno, vapor):
     importlib.reload(_modulo)
 
 from motor_reactor import (
@@ -304,6 +305,36 @@ with st.sidebar:
                                             max_value=5000.0, value=float(cd["H2S_max_ppmw"]), step=10.0),
         }
 
+    with st.expander("Horno completo: convectiva y vapor HP (para el informe)"):
+        incluir_horno = st.checkbox(
+            "Simular radiante + convectiva y balance de vapor (tarda 1-2 min)", value=False,
+            help="Corre el horno completo con la COT de abajo y agrega al informe la eficiencia de "
+                 "recuperación de cada banco de la convectiva y el balance de vapor HP (TLE + BFW + HPSS) "
+                 "frente al vapor teórico. Usa la carga y el vapor de dilución de arriba (x 4 serpentines), "
+                 "y el O2 y el gas combustible de 'Reciclo de etano y gas combustible'. Valores por horno.")
+        hc_COT = st.number_input("COT para el horno completo [°F]", min_value=1300.0, max_value=1650.0,
+                                 value=1520.0, step=1.0, format="%.1f")
+        hc_T_etano = st.number_input("Temperatura del etano a la convectiva [°F]", min_value=0.0,
+                                     max_value=400.0, value=149.0, step=1.0, format="%.1f")
+        hc_T_dil = st.number_input("Temperatura del vapor de dilución [°F]", min_value=300.0,
+                                   max_value=1000.0, value=692.0, step=1.0, format="%.1f")
+        hc_BFW = st.number_input("Agua de caldera (BFW) medida [lb/h]", min_value=0.0, max_value=100000.0,
+                                 value=28534.0, step=100.0, format="%.0f")
+        hc_T_BFW = st.number_input("Temperatura del BFW a la convectiva [°F]", min_value=100.0,
+                                   max_value=450.0, value=289.0, step=1.0, format="%.0f",
+                                   help="Diseño KTI 289 °F.")
+        hc_vapor = st.number_input("Vapor HP medido (salida del tambor) [lb/h]", min_value=0.0,
+                                   max_value=100000.0, value=27679.0, step=100.0, format="%.0f")
+        hc_P_tambor = st.number_input("Presión del tambor / vapor HP [psig]", min_value=200.0,
+                                      max_value=700.0, value=584.0, step=1.0, format="%.1f")
+        hc_T_TLE = st.number_input("Temperatura de salida del TLE (efluente) [°F]", min_value=400.0,
+                                   max_value=900.0, value=590.0, step=1.0, format="%.1f",
+                                   help="Diseño KTI: 590 °F limpio, 734 °F sucio.")
+        hc_T_HP = st.number_input("Temperatura del vapor HP medida [°F]", min_value=400.0,
+                                  max_value=1100.0, value=932.0, step=1.0, format="%.1f")
+        hc_purga = st.number_input("Purga del tambor [% del BFW]", min_value=0.0, max_value=20.0,
+                                   value=100.0 * vapor.PURGA_DISENO, step=0.5, format="%.1f") / 100.0
+
     correr = st.button("▶ Ejecutar modelo", use_container_width=True)
 
     st.header("Ciclo de corrida")
@@ -499,10 +530,37 @@ if correr:
             comb_kw = dict(gas_combustible=gas_comp, O2_humos_pct=O2_real,
                            base_O2="seca" if base_O2 == "seca" else "humeda",
                            T_puente_F=T_puente, T_aire_F=T_aire, perdida_paredes=perdida)
+            conv_vapor = None
+            if incluir_horno:
+                with st.spinner("Simulando el horno completo (radiante + convectiva)..."):
+                    ea = gc.combustion(gas_combustible=gas_comp, O2_humos_pct=O2_real,
+                                       base_O2="seca" if base_O2 == "seca" else "humeda")["exceso_aire"]
+                    r_h = horno.simular_horno(
+                        dict(entradas_usuario), COT_F=hc_COT, T_etano_F=hc_T_etano, T_vapor_dil_F=hc_T_dil,
+                        m_BFW_lb_h=hc_BFW, T_BFW_F=hc_T_BFW, m_HPSS_lb_h=hc_vapor, P_tambor_psig=hc_P_tambor,
+                        exceso_aire=ea, gas_combustible=gas_comp, T_crossover_F=Tin_F, verbose=False,
+                        kw_firebox=dict(rayos_sup=6000, rayos_gas=40000))
+                    tab_b, res_b = vapor.eficiencia_bancos(r_h)
+                    bal_v = vapor.balance_vapor(r_h, hc_T_TLE, m_vapor_medido_lb_h=hc_vapor,
+                                                m_BFW_medido_lb_h=hc_BFW, T_vapor_HP_medido_F=hc_T_HP,
+                                                purga_frac=hc_purga)
+                conv_vapor = dict(bancos=tab_b, resumen=res_b, vapor=bal_v["tabla"],
+                                  T_crossover_F=r_h["T_crossover_F"])
+                st.markdown("**Convectiva: recuperación de calor por banco**")
+                st.dataframe(tab_b.round(1), use_container_width=True, hide_index=True)
+                st.dataframe(res_b.round(1), use_container_width=True, hide_index=True)
+                st.markdown("**Balance de vapor HP**")
+                cv1, cv2, cv3 = st.columns(3)
+                cv1.metric("Vapor HP teórico [lb/h]", f"{bal_v['vapor_teorico_lb_h']:,.0f}")
+                cv2.metric("Vapor medido / teórico [%]", f"{bal_v.get('vapor_medido_vs_teorico_pct', float('nan')):.0f}")
+                cv3.metric("BFW − vapor medidos [% del BFW]", f"{bal_v.get('cierre_masa_pct', float('nan')):+.1f}")
+                st.dataframe(bal_v["tabla"].round(1), use_container_width=True, hide_index=True)
+                st.caption("BFW − vapor debe ser igual a la purga (≈ 3 % en diseño). Si es negativo o muy "
+                           "distinto, revisar los medidores de BFW y de vapor, o la acumulación en el tambor.")
             inf_bytes, inf = informe.informe_operacion_excel(
                 df, e, c, entradas_usuario, n_serpentines=4, combustion_kw=comb_kw,
                 azufre_tabla=azufre.tabla_azufre(res_s, n_serpentines=4), dosis=opt,
-                dmds_L_h=dmds_L_h, densidad_dmds=densidad_dmds)
+                dmds_L_h=dmds_L_h, densidad_dmds=densidad_dmds, convectiva_vapor=conv_vapor)
             ci1, ci2, ci3 = st.columns(3)
             dp_tot = inf["caida_presion_resumen"].loc[0, "psi"]
             ci1.metric("Caída de presión del serpentín [psi]", f"{dp_tot:.2f}")
