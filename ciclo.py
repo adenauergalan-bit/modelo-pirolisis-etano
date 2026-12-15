@@ -307,3 +307,29 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         "recuperacion_reciclo": recuperacion_reciclo,
     }
     return tabla, resumen
+
+
+def estado_a_dia(entradas, COT_F, Pout_Pa, dias, paso_max_dias=3.0, qz0=None, Pin0=None):
+    """
+    Estado del serpentín en el día 'dias' de la corrida operando a COT y presión de salida
+    fijas: acumula coque en pasos de hasta paso_max_dias, resolviendo qz y presión de entrada
+    en cada paso (como simular_ciclo), y resuelve el día pedido.
+
+    Devuelve dict con qz [W/m2], Pin [Pa], sol, c, e, perfil (espesor de coque),
+    Pin_dia0 [Pa] y qz_dia0 [W/m2].
+    """
+    COT_K = m.F_to_K(COT_F)
+    qz = qz0 if qz0 is not None else m.qz_btu_h_ft2_to_w_m2(entradas.get("qz_BTU_h_ft2", 20000.0))
+    Pin = Pin0 if Pin0 is not None else Pout_Pa + 1.0e5
+    ent = dict(entradas, dias_operacion=0.0)
+    perfil = None
+    dias = max(float(dias), 0.0)
+    n = max(1, int(math.ceil(dias / paso_max_dias))) if dias > 0 else 0
+    paso = dias / n if n else 0.0
+    qz, Pin, sol, c, e = resolver_condiciones_objetivo(ent, perfil, COT_K, Pout_Pa, qz, Pin)
+    Pin0_, qz0_ = Pin, qz
+    for _ in range(n):
+        rc = m.tasa_coque_perfil(sol.t, sol.y, e, c)
+        perfil = m.avanzar_espesor(perfil, sol.t, rc, paso, c)
+        qz, Pin, sol, c, e = resolver_condiciones_objetivo(ent, perfil, COT_K, Pout_Pa, qz, Pin)
+    return dict(qz=qz, Pin=Pin, sol=sol, c=c, e=e, perfil=perfil, Pin_dia0=Pin0_, qz_dia0=qz0_)

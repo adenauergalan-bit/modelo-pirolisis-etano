@@ -200,15 +200,15 @@ with st.sidebar:
     )
 
     dias_operacion = st.number_input(
-        "Días de operación [días]" + (" (solo en modo flux)" if por_COT else ""),
+        "Días de operación [días]",
         min_value=0.0,
         max_value=365.0,
         value=0.0,
         step=1.0,
         format="%.4f",
-        help="Acumula coque con qz y presión de entrada fijos. Para mantener la "
-             "temperatura de salida como en planta, use 'Ciclo de corrida'.",
-        disabled=por_COT,
+        help="Día de la corrida desde el último decoking. En modo COT el coque se acumula día a día "
+             "manteniendo la COT y la presión de salida (como en planta) y se muestra el estado del horno "
+             "ese día. En modo flux se acumula con qz y presión de entrada fijos.",
     )
 
     qz_BTU_h_ft2 = st.number_input(
@@ -464,7 +464,7 @@ if correr:
         "Pin_psi": Pin_psi,
         "FeH_lb_h": FeH_lb_h,
         "FeV_lb_h": FeV_lb_h,
-        "dias_operacion": 0.0 if por_COT else dias_operacion,
+        "dias_operacion": dias_operacion,
         "qz_BTU_h_ft2": qz_BTU_h_ft2,
         "rugosidad_mm": rugosidad_mm,
         "dmds_ppm": dmds_ppm,
@@ -475,10 +475,13 @@ if correr:
 
     try:
         with st.spinner("Corriendo modelo..."):
+            perfil_coque = None
             if por_COT:
-                qz_w, Pin_pa, sol_c, c, e = ciclo.resolver_condiciones_objetivo(
-                    entradas_usuario, None, motor_reactor.F_to_K(COT_F), psi_to_Pa(Pout_psia),
-                    motor_reactor.qz_btu_h_ft2_to_w_m2(qz_BTU_h_ft2), psi_to_Pa(Pin_psi))
+                est = ciclo.estado_a_dia(
+                    entradas_usuario, COT_F, psi_to_Pa(Pout_psia), dias_operacion,
+                    qz0=motor_reactor.qz_btu_h_ft2_to_w_m2(qz_BTU_h_ft2), Pin0=psi_to_Pa(Pin_psi))
+                qz_w, Pin_pa, sol_c, c, e = est["qz"], est["Pin"], est["sol"], est["c"], est["e"]
+                perfil_coque = est["perfil"]
                 df = motor_reactor.construir_resultados(sol_c.t, sol_c.y, e, c)
                 entradas_usuario["qz_BTU_h_ft2"] = qz_w / motor_reactor.qz_btu_h_ft2_to_w_m2(1.0)
                 entradas_usuario["Pin_psi"] = Pa_to_psi(Pin_pa)
@@ -489,9 +492,15 @@ if correr:
 
         st.success("Modelo ejecutado correctamente.")
         if por_COT:
-            st.caption(f"Modo COT: flux medio calculado {entradas_usuario['qz_BTU_h_ft2']:,.0f} BTU/h·ft² y "
-                       f"presión de entrada {entradas_usuario['Pin_psi']:.2f} psia para COT {COT_F:.1f} °F "
-                       f"y salida {Pout_psia:.2f} psia.")
+            st.caption(f"Modo COT, día {dias_operacion:g} de corrida: flux medio calculado "
+                       f"{entradas_usuario['qz_BTU_h_ft2']:,.0f} BTU/h·ft² y presión de entrada "
+                       f"{entradas_usuario['Pin_psi']:.2f} psia para COT {COT_F:.1f} °F y salida {Pout_psia:.2f} psia.")
+            if dias_operacion > 0:
+                cd1, cd2, cd3 = st.columns(3)
+                cd1.metric("Coque máximo [mm]", f"{df['Coke_mm'].max():.2f}")
+                cd2.metric("Aumento de presión de entrada desde el día 0 [psi]",
+                           f"{Pa_to_psi(est['Pin'] - est['Pin_dia0']):.2f}")
+                cd3.metric("Aumento de flux desde el día 0 [%]", f"{100 * (est['qz'] / est['qz_dia0'] - 1):+.1f}")
 
         st.subheader("Resumen final")
         c1, c2, c3 = st.columns(3)
@@ -581,7 +590,8 @@ if correr:
                         dict(entradas_usuario), COT_F=COT_F, T_etano_F=hc_T_etano, T_vapor_dil_F=hc_T_dil,
                         m_BFW_lb_h=hc_BFW, T_BFW_F=hc_T_BFW, m_HPSS_lb_h=hc_vapor, P_tambor_psig=hc_P_tambor,
                         exceso_aire=ea, gas_combustible=gas_comp, T_crossover_F=Tin_F, verbose=False,
-                        kw_firebox=dict(rayos_sup=6000, rayos_gas=40000, Pout_Pa=psi_to_Pa(Pout_psia)))
+                        kw_firebox=dict(rayos_sup=6000, rayos_gas=40000, Pout_Pa=psi_to_Pa(Pout_psia),
+                                        perfil_espesor=perfil_coque))
                     tab_b, res_b = vapor.eficiencia_bancos(r_h)
                     bal_v = vapor.balance_vapor(r_h, hc_T_TLE, m_vapor_medido_lb_h=hc_vapor,
                                                 m_BFW_medido_lb_h=hc_BFW, T_vapor_HP_medido_F=hc_T_HP,
