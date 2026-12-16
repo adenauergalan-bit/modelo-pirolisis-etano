@@ -43,6 +43,8 @@ def exportar_excel_bytes(df, balance_df, entradas_usuario):
         "Variable": list(entradas_usuario.keys()),
         "Valor": [str(v) if isinstance(v, dict) else v for v in entradas_usuario.values()]
     })
+    resumen_entradas["Nota"] = ["por serpentín (carga del horno ÷ serpentines)" if k in ("FeH_lb_h", "FeV_lb_h")
+                                else "" for k in entradas_usuario]
 
     export_cols = [
         "z_m", "z_ft",
@@ -70,7 +72,7 @@ def fig_etano_etileno(df):
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.plot(df["z_ft"], df["Etano_lb_h"], label="Etano [lb/h]")
     ax.plot(df["z_ft"], df["Etileno_lb_h"], label="Etileno [lb/h]")
-    ax.set_title("Etano y Etileno", fontweight="bold")
+    ax.set_title("Etano y Etileno (por serpentín)", fontweight="bold")
     ax.set_xlabel("Longitud del reactor [ft]")
     ax.set_ylabel("Flujo másico [lb/h]")
     ax.grid(True, alpha=0.25)
@@ -82,7 +84,7 @@ def fig_h2_propano(df):
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.plot(df["z_ft"], df["Hidrogeno_lb_h"], label="H₂ [lb/h]")
     ax.plot(df["z_ft"], df["Propano_lb_h"], label="Propano [lb/h]")
-    ax.set_title("Hidrógeno y Propano", fontweight="bold")
+    ax.set_title("Hidrógeno y Propano (por serpentín)", fontweight="bold")
     ax.set_xlabel("Longitud del reactor [ft]")
     ax.set_ylabel("Flujo másico [lb/h]")
     ax.grid(True, alpha=0.25)
@@ -180,24 +182,35 @@ with st.sidebar:
         disabled=por_COT,
     )
 
-    FeH_lb_h = st.number_input(
-        "Flujo másico de carga por serpentín (coil) [lb/h]",
-        help="El modelo simula UN serpentín. Cada horno tiene 4 en paralelo.",
+    FeH_horno_lb_h = st.number_input(
+        "Carga de etano al horno (total) [lb/h]",
+        help="Flujo total de carga del horno, como lo da el DCS. El modelo lo reparte por igual "
+             "entre los serpentines en paralelo (no hay medición de flujo por serpentín).",
         min_value=1.0,
         max_value=1000000.0,
-        value=4471.0,
-        step=10.0,
-        format="%.2f"
+        value=17884.0,
+        step=50.0,
+        format="%.1f"
     )
 
-    FeV_lb_h = st.number_input(
-        "Flujo másico de vapor [lb/h]",
+    FeV_horno_lb_h = st.number_input(
+        "Vapor de dilución al horno (total) [lb/h]",
+        help="Flujo total de vapor de dilución del horno. Se reparte igual que la carga.",
         min_value=0.0,
         max_value=1000000.0,
-        value=1788.5,
-        step=10.0,
-        format="%.2f"
+        value=7154.0,
+        step=50.0,
+        format="%.1f"
     )
+
+    n_serp = int(st.number_input(
+        "Serpentines por horno", min_value=1, max_value=16, value=gc.SERPENTINES_POR_HORNO, step=1,
+        help="H-4100: 4 serpentines en paralelo por horno. El modelo simula uno con la carga total "
+             "dividida entre este número; balances, consumos y costos se dan por horno."))
+    FeH_lb_h = FeH_horno_lb_h / n_serp
+    FeV_lb_h = FeV_horno_lb_h / n_serp
+    st.caption(f"Por serpentín: carga {FeH_lb_h:,.1f} lb/h, vapor {FeV_lb_h:,.1f} lb/h "
+               f"(vapor/carga {FeV_lb_h / FeH_lb_h:.3f}).")
 
     dias_operacion = st.number_input(
         "Días de operación [días]" + (" (solo en modo flux)" if por_COT else ""),
@@ -265,7 +278,7 @@ with st.sidebar:
                                horizontal=True,
                                help="El reporte de turno da el DMDS en L/h por horno. Se reparte por igual "
                                     "entre los 4 serpentines.")
-        carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+        carga_horno_kg_h = FeH_horno_lb_h * 0.45359237
         densidad_dmds = st.number_input("Densidad del DMDS [kg/L]", min_value=0.8, max_value=1.3,
                                         value=float(azufre.DENSIDAD_DMDS_KG_L), step=0.005, format="%.4f",
                                         help="DMDS puro a 20 °C: 1,0625 kg/L.")
@@ -330,7 +343,7 @@ with st.sidebar:
             "Simular radiante + convectiva y balance de vapor (tarda 1-2 min)", value=False,
             help="Corre el horno completo con la COT y la presión de salida de arriba y agrega al informe la eficiencia de "
                  "recuperación de cada banco de la convectiva y el balance de vapor HP (TLE + BFW + HPSS) "
-                 "frente al vapor teórico. Usa la carga y el vapor de dilución de arriba (x 4 serpentines), "
+                 "frente al vapor teórico. Usa la carga y el vapor de dilución totales de arriba, "
                  "y el O2 y el gas combustible de 'Reciclo de etano y gas combustible'. Valores por horno.")
         hc_T_etano = st.number_input("Temperatura del etano a la convectiva [°F]", min_value=0.0,
                                      max_value=400.0, value=149.0, step=1.0, format="%.1f")
@@ -394,9 +407,6 @@ with st.sidebar:
                                value=150.0, step=10.0, format="%.0f")
 
     with st.expander("Reciclo de etano y gas combustible"):
-        n_serp = st.number_input("Serpentines por horno", min_value=1, max_value=16,
-                                 value=gc.SERPENTINES_POR_HORNO, step=1,
-                                 help="La carga de arriba es por serpentín. Consumos y costos se dan por horno.")
         modo_carga = st.radio(
             "Carga al horno durante la corrida",
             ["Carga combinada fija (la del DCS)", "Carga fresca fija (el reciclo crece si baja la conversión)"],
@@ -501,16 +511,18 @@ if correr:
 
         c4, c5, c6 = st.columns(3)
         c4.metric("Presión final [psi]", f"{df['P_psi'].iloc[-1]:.2f}")
-        c5.metric("H₂ final [lb/h]", f"{df['Hidrogeno_lb_h'].iloc[-1]:.2f}")
-        c6.metric("Etileno final [lb/h]", f"{df['Etileno_lb_h'].iloc[-1]:.2f}")
+        c5.metric("H₂ a la salida del horno [lb/h]", f"{n_serp * df['Hidrogeno_lb_h'].iloc[-1]:,.1f}",
+                  help=f"{df['Hidrogeno_lb_h'].iloc[-1]:,.2f} lb/h por serpentín × {n_serp}")
+        c6.metric("Etileno a la salida del horno [lb/h]", f"{n_serp * df['Etileno_lb_h'].iloc[-1]:,.0f}",
+                  help=f"{df['Etileno_lb_h'].iloc[-1]:,.1f} lb/h por serpentín × {n_serp}")
 
         st.subheader("Azufrados en el efluente (estimación provisional)")
         res_s = azufre.resumen_desde_modelo(df, e, entradas_usuario)
-        st.dataframe(azufre.tabla_azufre(res_s, n_serpentines=4), use_container_width=True)
+        st.dataframe(azufre.tabla_azufre(res_s, n_serpentines=n_serp), use_container_width=True)
         st.caption("Las concentraciones (ppm) no dependen del número de serpentines u hornos si todos reciben la misma dosis por unidad de carga; los flujos (g/h) sí.")
         cs1, cs2, cs3 = st.columns(3)
-        cs1.metric("Azufre que entra por horno [g/h]", f"{4.0 * res_s['S_total_entrada_g_h']:.0f}",
-                   help=f"{res_s['S_total_entrada_g_h']:.1f} g/h por serpentín × 4 serpentines")
+        cs1.metric("Azufre que entra por horno [g/h]", f"{n_serp * res_s['S_total_entrada_g_h']:.0f}",
+                   help=f"{res_s['S_total_entrada_g_h']:.1f} g/h por serpentín × {n_serp} serpentines")
         cs2.metric("Factor de coque por DMDS", f"{res_s['factor_coque']:.2f}")
         cs3.metric("CO estimado [ppm mol]", f"{res_s['CO_estimado_ppmmol']:.0f}")
         st.caption("Fracciones de conversión y curvas de DMDS de literatura (ver AZUFRADOS.md). "
@@ -530,7 +542,7 @@ if correr:
 
         st.subheader("Dosificación de DMDS: real vs óptima y segura (provisional)")
         opt = azufre.dosis_optima_desde_modelo(df, e, entradas_usuario, criterios_dosis)
-        carga_horno_kg_h = 4.0 * FeH_lb_h * 0.45359237
+        carga_horno_kg_h = FeH_horno_lb_h * 0.45359237
         rec = opt["dosis_recomendada_ppm"]
         cd1, cd2, cd3 = st.columns(3)
         cd1.metric("Dosis real [L/h por horno]", f"{dmds_L_h:.2f}",
@@ -574,6 +586,9 @@ if correr:
                            T_puente_F=T_puente, T_aire_F=T_aire, perdida_paredes=perdida)
             conv_vapor = None
             if incluir_horno:
+                if n_serp != horno.SERPENTINES:
+                    st.warning(f"El horno completo usa la geometría KTI de {horno.SERPENTINES} serpentines; "
+                               f"con {n_serp} serpentines por horno sus resultados no son comparables.")
                 with st.spinner("Simulando el horno completo (radiante + convectiva)..."):
                     ea = gc.combustion(gas_combustible=gas_comp, O2_humos_pct=O2_real,
                                        base_O2="seca" if base_O2 == "seca" else "humeda")["exceso_aire"]
@@ -585,7 +600,7 @@ if correr:
                     tab_b, res_b = vapor.eficiencia_bancos(r_h)
                     bal_v = vapor.balance_vapor(r_h, hc_T_TLE, m_vapor_medido_lb_h=hc_vapor,
                                                 m_BFW_medido_lb_h=hc_BFW, T_vapor_HP_medido_F=hc_T_HP,
-                                                purga_frac=hc_purga)
+                                                purga_frac=hc_purga, n_serp=horno.SERPENTINES)
                 conv_vapor = dict(bancos=tab_b, resumen=res_b, vapor=bal_v["tabla"],
                                   T_crossover_F=r_h["T_crossover_F"])
                 st.markdown("**Convectiva: recuperación de calor por banco**")
@@ -600,8 +615,8 @@ if correr:
                 st.caption("BFW − vapor debe ser igual a la purga (≈ 3 % en diseño). Si es negativo o muy "
                            "distinto, revisar los medidores de BFW y de vapor, o la acumulación en el tambor.")
             inf_bytes, inf = informe.informe_operacion_excel(
-                df, e, c, entradas_usuario, n_serpentines=4, combustion_kw=comb_kw,
-                azufre_tabla=azufre.tabla_azufre(res_s, n_serpentines=4), dosis=opt,
+                df, e, c, entradas_usuario, n_serpentines=n_serp, combustion_kw=comb_kw,
+                azufre_tabla=azufre.tabla_azufre(res_s, n_serpentines=n_serp), dosis=opt,
                 dmds_L_h=dmds_L_h, densidad_dmds=densidad_dmds, convectiva_vapor=conv_vapor)
             ci1, ci2, ci3 = st.columns(3)
             dp_tot = inf["caida_presion_resumen"].loc[0, "psi"]
@@ -727,8 +742,9 @@ elif correr_ciclo:
                   f"{tabla['COT_K'].iloc[0] * 9 / 5 - 459.67:.1f} → {tabla['COT_K'].iloc[-1] * 9 / 5 - 459.67:.1f}"
                   if resumen["politica"] == "conversion" else
                   f"{tabla['Conversion_pct'].iloc[0]:.1f} → {tabla['Conversion_pct'].iloc[-1]:.1f}")
-        c5.metric("Etileno inicio → fin [lb/h]",
-                  f"{tabla['Etileno_lb_h'].iloc[0]:.0f} → {tabla['Etileno_lb_h'].iloc[-1]:.0f}")
+        c5.metric("Etileno del horno inicio → fin [lb/h]",
+                  f"{n_serp * tabla['Etileno_lb_h'].iloc[0]:,.0f} → {n_serp * tabla['Etileno_lb_h'].iloc[-1]:,.0f}",
+                  help="Salida bruta del horno (serpentín × número de serpentines).")
         c6.metric("Coque máximo al final [mm]", f"{tabla['Espesor_max_mm'].iloc[-1]:.1f}")
 
         col1, col2 = st.columns(2)

@@ -194,10 +194,11 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
     FeV = float(entradas.get("FeV_lb_h", 0.0))
     Q = calor_absorbido_W(df, e, c)
     res = [
+        ("Carga de hidrocarburo por horno (entrada)", FeH * n, "lb/h"),
+        ("Vapor de dilución por horno (entrada)", FeV * n, "lb/h"),
         ("Serpentines por horno", n, ""),
         ("Carga de hidrocarburo por serpentín", FeH, "lb/h"),
-        ("Carga de hidrocarburo por horno", FeH * n, "lb/h"),
-        ("Vapor de dilución por horno", FeV * n, "lb/h"),
+        ("Vapor de dilución por serpentín", FeV, "lb/h"),
         ("Relación vapor/carga", FeV / FeH if FeH else float("nan"), "lb/lb"),
         ("Temperatura de entrada (crossover)", float(ini["T_F"]), "°F"),
         ("Temperatura de salida (COT)", float(fin["T_F"]), "°F"),
