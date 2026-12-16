@@ -25,6 +25,8 @@ import azufre
 import gas_combustible as gc
 import economia as eco
 
+P_ATM_PSI = informe.P_ATM_PSI   # presión atmosférica para pasar psig ↔ psia (la del vapor y la hoja KTI)
+
 
 st.set_page_config(
     page_title=" 🔥 Modelo Horno Reactor de Pirólisis de Etano",
@@ -44,6 +46,7 @@ def exportar_excel_bytes(df, balance_df, entradas_usuario):
         "Valor": [str(v) if isinstance(v, dict) else v for v in entradas_usuario.values()]
     })
     resumen_entradas["Nota"] = ["por serpentín (carga del horno ÷ serpentines)" if k in ("FeH_lb_h", "FeV_lb_h")
+                                else f"psia (absoluta) = psig + {P_ATM_PSI}" if k == "Pin_psi"
                                 else "" for k in entradas_usuario]
 
     export_cols = [
@@ -106,10 +109,10 @@ def fig_temperaturas(df):
 
 def fig_presion(df):
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(df["z_ft"], df["P_psi"], label="Presión [psi]")
+    ax.plot(df["z_ft"], df["P_psi"] - P_ATM_PSI, label="Presión [psig]")
     ax.set_title("Perfil de presión", fontweight="bold")
     ax.set_xlabel("Longitud del reactor [ft]")
-    ax.set_ylabel("psi")
+    ax.set_ylabel("psig")
     ax.grid(True, alpha=0.25)
     ax.legend()
     return fig
@@ -168,19 +171,23 @@ with st.sidebar:
         format="%.1f",
         help="Objetivo de la corrida simple (modo COT), del horno completo y del ciclo de corrida "
              "(en el ciclo con conversión constante, solo para el día 0).")
-    Pout_psia = st.number_input(
-        "Presión de salida [psia]", min_value=15.0, max_value=60.0, value=22.7, step=0.1, format="%.2f",
-        help="Presión a la salida del serpentín. Se usa en el modo COT, en el horno completo y en el ciclo.")
+    Pout_psig = st.number_input(
+        "Presión de salida [psig]", min_value=0.0, max_value=45.0, value=8.0, step=0.1, format="%.2f",
+        help="Presión manométrica a la salida del serpentín, como la da el DCS. Se usa en el modo COT, "
+             f"en el horno completo y en el ciclo. El modelo trabaja en absoluta: psia = psig + {P_ATM_PSI}.")
+    Pout_psia = Pout_psig + P_ATM_PSI
 
-    Pin_psi = st.number_input(
-        "Presión de entrada [psia]" + (" (la calcula el modelo)" if por_COT else ""),
-        min_value=1.0,
-        max_value=200.0,
-        value=44.85,
+    Pin_psig = st.number_input(
+        "Presión de entrada [psig]" + (" (la calcula el modelo)" if por_COT else ""),
+        min_value=0.0,
+        max_value=185.0,
+        value=30.15,
         step=0.1,
-        format="%.3f",
+        format="%.2f",
         disabled=por_COT,
+        help="Presión manométrica a la entrada del serpentín (diseño KTI 30,15 psig).",
     )
+    Pin_psi = Pin_psig + P_ATM_PSI   # absoluta, la que usa el motor
 
     FeH_horno_lb_h = st.number_input(
         "Carga de etano al horno (total) [lb/h]",
@@ -392,7 +399,7 @@ with st.sidebar:
              "Conversión constante: la energía de combustión se ajusta para sostener la conversión de etano "
              "y la COT resulta (Plehiers, Reyniers y Froment, 1990).")
     conv_constante = politica == "Conversión constante"
-    st.caption(f"COT {COT_F:.1f} °F y presión de salida {Pout_psia:.2f} psia: las de arriba"
+    st.caption(f"COT {COT_F:.1f} °F y presión de salida {Pout_psig:.2f} psig: las de arriba"
                + (" (la COT solo para el día 0)." if conv_constante else "."))
     conv_obj = None
     if conv_constante:
@@ -500,8 +507,8 @@ if correr:
         st.success("Modelo ejecutado correctamente.")
         if por_COT:
             st.caption(f"Modo COT: flux medio calculado {entradas_usuario['qz_BTU_h_ft2']:,.0f} BTU/h·ft² y "
-                       f"presión de entrada {entradas_usuario['Pin_psi']:.2f} psia para COT {COT_F:.1f} °F "
-                       f"y salida {Pout_psia:.2f} psia.")
+                       f"presión de entrada {entradas_usuario['Pin_psi'] - P_ATM_PSI:.2f} psig para COT {COT_F:.1f} °F "
+                       f"y salida {Pout_psig:.2f} psig.")
 
         st.subheader("Resumen final")
         c1, c2, c3 = st.columns(3)
@@ -510,7 +517,7 @@ if correr:
         c3.metric("Temperatura final piel [°F]", f"{df['Tp_F'].iloc[-1]:.2f}")
 
         c4, c5, c6 = st.columns(3)
-        c4.metric("Presión final [psi]", f"{df['P_psi'].iloc[-1]:.2f}")
+        c4.metric("Presión de salida [psig]", f"{df['P_psi'].iloc[-1] - P_ATM_PSI:.2f}")
         c5.metric("H₂ a la salida del horno [lb/h]", f"{n_serp * df['Hidrogeno_lb_h'].iloc[-1]:,.1f}",
                   help=f"{df['Hidrogeno_lb_h'].iloc[-1]:,.2f} lb/h por serpentín × {n_serp}")
         c6.metric("Etileno a la salida del horno [lb/h]", f"{n_serp * df['Etileno_lb_h'].iloc[-1]:,.0f}",
@@ -612,8 +619,18 @@ if correr:
                 cv2.metric("Vapor medido / teórico [%]", f"{bal_v.get('vapor_medido_vs_teorico_pct', float('nan')):.0f}")
                 cv3.metric("BFW − vapor medidos [% del BFW]", f"{bal_v.get('cierre_masa_pct', float('nan')):+.1f}")
                 st.dataframe(bal_v["tabla"].round(1), use_container_width=True, hide_index=True)
-                st.caption("BFW − vapor debe ser igual a la purga (≈ 3 % en diseño). Si es negativo o muy "
-                           "distinto, revisar los medidores de BFW y de vapor, o la acumulación en el tambor.")
+                cierre = bal_v.get("cierre_masa_pct")
+                if cierre is not None and (cierre < -10.0 or cierre > 25.0):
+                    st.error(f"El balance del tambor no es físico: sale {hc_vapor:,.0f} lb/h de vapor y entra "
+                             f"{hc_BFW:,.0f} lb/h de BFW (BFW − vapor = {cierre:+.0f} % del BFW). En estado estable "
+                             "el vapor no puede superar al BFW. Revisar los dos valores ingresados (unidades, un "
+                             "dígito de más o de menos) y los medidores.")
+                elif cierre is not None and cierre < 0.0:
+                    st.warning(f"BFW − vapor = {cierre:+.1f} % del BFW: sale más vapor del que entra de agua. "
+                               "Solo es posible si el nivel del tambor está bajando; si no, revisar los medidores.")
+                st.caption("BFW − vapor debe ser igual a la purga (≈ 3 % en diseño). Si es negativo, sale más "
+                           "vapor del que entra de agua: imposible en estado estable, salvo que el nivel del "
+                           "tambor esté bajando; revisar los medidores de BFW y de vapor.")
             inf_bytes, inf = informe.informe_operacion_excel(
                 df, e, c, entradas_usuario, n_serpentines=n_serp, combustion_kw=comb_kw,
                 azufre_tabla=azufre.tabla_azufre(res_s, n_serpentines=n_serp), dosis=opt,
@@ -731,7 +748,7 @@ elif correr_ciclo:
         dia_fin = resumen["dia_fin_corrida"]
         c1.metric("Fin de corrida [días]", f"{dia_fin:.0f}" if dia_fin is not None else f"> {dias_max:.0f}")
         c2.metric("Criterio", resumen["criterio"])
-        c3.metric("Presión de entrada inicial [psia]", f"{Pa_to_psi(resumen['Pin_inicio_Pa']):.1f}")
+        c3.metric("Presión de entrada inicial [psig]", f"{Pa_to_psi(resumen['Pin_inicio_Pa']) - P_ATM_PSI:.1f}")
         if resumen["politica"] == "conversion":
             st.caption(f"Conversión de etano fija en {resumen['conversion_obj_pct']:.2f} %; "
                        f"COT {resumen['COT_inicio_K'] * 9 / 5 - 459.67:.1f} → "

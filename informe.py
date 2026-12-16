@@ -25,6 +25,7 @@ import gas_combustible as gc
 
 R_KJ = 8.314462618e-3
 BTU_H_POR_W = 3.412141633
+P_ATM_PSI = 14.696                 # psig = psia − P_ATM_PSI (nivel del mar, como la hoja KTI)
 # Calor de formación a 25 °C [kJ/mol] (gas ideal; coque como grafito; agua como vapor)
 HF298 = {"FC2H6": -83.82, "FC2H4": 52.51, "FH2": 0.0, "FC3H8": -104.68, "FCH4": -74.52,
          "FC3H6": 20.42, "FC2H2": 227.48, "FC4H6": 109.24, "FC": 0.0, "FH2O": -241.82}
@@ -148,7 +149,7 @@ def balance_energia(df, e, c, n_serp, combustion_kw=None):
 
 def caida_presion(df):
     z = df["z_m"].to_numpy()
-    P = df["P_psi"].to_numpy()
+    P = df["P_psi"].to_numpy() - P_ATM_PSI          # manométrica, como el DCS
     T = df["T_F"].to_numpy()
     curvas = m.CURVAS_Z
     tramos = []
@@ -162,11 +163,11 @@ def caida_presion(df):
     for nombre, a, b in tramos:
         Pa, Pb = np.interp(a, z, P), np.interp(b, z, P)
         filas.append({"Tramo": nombre, "z inicio [m]": a, "z fin [m]": b,
-                      "P entrada [psia]": Pa, "P salida [psia]": Pb, "ΔP [psi]": Pa - Pb,
+                      "P entrada [psig]": Pa, "P salida [psig]": Pb, "ΔP [psi]": Pa - Pb,
                       "T entrada [°F]": np.interp(a, z, T), "T salida [°F]": np.interp(b, z, T)})
     tab = pd.DataFrame(filas)
-    tot = {"Tramo": "TOTAL", "z inicio [m]": z[0], "z fin [m]": z[-1], "P entrada [psia]": P[0],
-           "P salida [psia]": P[-1], "ΔP [psi]": P[0] - P[-1]}
+    tot = {"Tramo": "TOTAL", "z inicio [m]": z[0], "z fin [m]": z[-1], "P entrada [psig]": P[0],
+           "P salida [psig]": P[-1], "ΔP [psi]": P[0] - P[-1]}
     tab = pd.concat([tab, pd.DataFrame([tot])], ignore_index=True)
     es_curva = tab["Tramo"].str.startswith("Curva")
     resumen = pd.DataFrame([
@@ -202,8 +203,8 @@ def informe_operacion_excel(df, e, c, entradas, n_serpentines=4, combustion_kw=N
         ("Relación vapor/carga", FeV / FeH if FeH else float("nan"), "lb/lb"),
         ("Temperatura de entrada (crossover)", float(ini["T_F"]), "°F"),
         ("Temperatura de salida (COT)", float(fin["T_F"]), "°F"),
-        ("Presión de entrada", float(ini["P_psi"]), "psia"),
-        ("Presión de salida", float(fin["P_psi"]), "psia"),
+        ("Presión de entrada", float(ini["P_psi"]) - P_ATM_PSI, "psig"),
+        ("Presión de salida", float(fin["P_psi"]) - P_ATM_PSI, "psig"),
         ("Caída de presión del serpentín", float(ini["P_psi"] - fin["P_psi"]), "psi"),
         ("Conversión de etano", float(fin["Conversion_etano_pct"]), "%"),
         ("Etileno por horno", float(fin["Etileno_lb_h"]) * n, "lb/h"),
