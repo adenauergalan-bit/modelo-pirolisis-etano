@@ -35,9 +35,16 @@ def _resolver(entradas, qz, Pin, perfil, n_puntos=200):
     return sol, c, e
 
 
-def _secante(f, x0, x1, tol, max_iter=20, x_min=None, x_max=None):
-    """Raíz de f por secante con límites. f puede lanzar ColapsoPresion (se trata como valor muy negativo)."""
-    f0 = f(x0)
+def _secante(f, x0, x1, tol, max_iter=20, x_min=None, x_max=None, f0=None):
+    """
+    Raíz de f por secante con límites. f puede lanzar ColapsoPresion (se trata como valor muy negativo).
+    Si ya se conoce f(x0) se pasa en f0 para no repetir la integración. Si x0 ya cumple la
+    tolerancia se devuelve sin evaluar x1 (la última evaluación de f es siempre la del valor devuelto).
+    """
+    if f0 is None:
+        f0 = f(x0)
+    if abs(f0) < tol:
+        return x0
     f1 = f(x1)
     for _ in range(max_iter):
         if abs(f1) < tol:
@@ -88,13 +95,13 @@ def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0, c
 
     def g(Pin):
         qz, (sol, c, e) = qz_para(Pin, estado["qz"])
-        estado.update(qz=qz, sol=sol, c=c, e=e)
+        estado.update(qz=qz, sol=sol, c=c, e=e, Pin=Pin)
         return sol.y[11, -1] - Pout_Pa
 
     # Si la presión de entrada inicial no alcanza (el gas se bloquea), subirla primero.
     for _ in range(25):
         try:
-            g(Pin0)
+            g0 = g(Pin0)
             break
         except m.ColapsoPresion:
             Pin0 *= 1.15
@@ -107,8 +114,9 @@ def resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz0, Pin0, c
         except m.ColapsoPresion:
             return -(Pout_Pa - 3.0e4)   # equivale a llegar con 0.3 bar a la salida
 
-    Pin = _secante(g_seguro, Pin0, Pin0 + 5e3, tol=300.0, x_min=Pout_Pa + 1e3, x_max=1.5e6)
-    g(Pin)  # deja en 'estado' la solución del Pin final
+    Pin = _secante(g_seguro, Pin0, Pin0 + 5e3, tol=300.0, x_min=Pout_Pa + 1e3, x_max=1.5e6, f0=g0)
+    if estado["Pin"] != Pin:
+        g(Pin)  # deja en 'estado' la solución del Pin final (solo si la última evaluación fue otra)
     return estado["qz"], Pin, estado["sol"], estado["c"], estado["e"]
 
 
@@ -177,7 +185,7 @@ def _ajustar_carga(entradas, etano_fresco_lb_h, conversion, recuperacion):
 def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_max=150.0,
                   T_piel_max_K=m.T_PIEL_MAX_K, delta_Pin_max_Pa=m.DELTA_PIN_MAX_PA,
                   etano_fresco_lb_h=None, recuperacion_reciclo=1.0, politica="COT",
-                  conversion_obj_pct=None, verbose=False):
+                  conversion_obj_pct=None, verbose=False, progreso=None):
     """
     Simula el ciclo de corrida de un serpentín manteniendo la presión de salida y,
     según la política de operación:
@@ -201,6 +209,9 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     Con conversión constante y carga fresca fija, la carga combinada queda fija desde el
     día 0 (depende solo de la conversión).
 
+    progreso: función opcional progreso(dia, dias_max, fila) que se llama al terminar cada paso
+    (la app la usa para mostrar el avance).
+
     Devuelve (tabla_diaria, resumen) donde resumen incluye el día estimado de fin de
     corrida y el criterio que lo determinó.
     """
@@ -221,6 +232,7 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     Pin_inicio = None
     fin = None
     dia = 0.0
+    anterior = None   # (qz, Pin) resueltos en el paso anterior, para extrapolar el punto de partida
 
     while dia <= dias_max + 1e-9:
         if politica == "conversion" and X_obj is None:
@@ -253,6 +265,8 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         filas.append(fila)
         if Pin_inicio is None:
             Pin_inicio = Pin
+        if progreso is not None:
+            progreso(dia, dias_max, fila)
         if verbose:
             print(f"día {dia:6.1f}  COT {fila['COT_K']:6.1f} K  X {fila['Conversion_pct']:5.2f} %  qz {qz/1e3:6.1f} kW/m2  Pin {Pin/1e3:6.1f} kPa  "
                   f"piel max {fila['Tpiel_max_K']:6.1f} K  coque max {fila['Espesor_max_mm']:5.2f} mm")
@@ -269,6 +283,13 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         rc = m.tasa_coque_perfil(sol.t, sol.y, e, c)
         perfil = m.avanzar_espesor(perfil, sol.t, rc, paso_dias, c)
         dia += paso_dias
+        # Punto de partida del paso siguiente: extrapolación lineal de qz y presión de entrada
+        # (cambian suave con el coque). Solo acelera la búsqueda; la solución es la misma.
+        resuelto = (qz, Pin)
+        if anterior is not None:
+            qz = 2.0 * qz - anterior[0]
+            Pin = max(2.0 * Pin - anterior[1], Pout_Pa + 2.0e3)
+        anterior = resuelto
         if etano_fresco_lb_h is not None and politica == "COT":
             # Conversión esperada en el próximo paso: extrapolación lineal de los dos últimos
             X = fila["Conversion_pct"] / 100.0

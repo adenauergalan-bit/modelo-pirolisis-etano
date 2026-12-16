@@ -720,7 +720,16 @@ elif correr_ciclo:
         "composicion_carga": {k: v / 100.0 for k, v in composicion_pct.items()},
     }
     try:
-        with st.spinner("Simulando el ciclo de corrida (puede tardar 1-3 minutos)..."):
+        barra = st.progress(0.0, text="Simulando el ciclo de corrida: calculando el día 0...")
+
+        def _avance(dia, dias_tope, fila):
+            piel_F = fila["Tpiel_max_K"] * 9.0 / 5.0 - 459.67
+            barra.progress(min(dia / dias_tope, 1.0),
+                           text=f"Simulando el ciclo de corrida: día {dia:.0f} listo "
+                                f"(piel máx. {piel_F:,.0f} °F, se detiene en "
+                                f"{motor_reactor.T_PIEL_MAX_K * 9.0 / 5.0 - 459.67:,.0f} °F)")
+
+        with st.spinner("Simulando el ciclo de corrida (suele tardar 1-3 minutos)..."):
             tabla, resumen = simular_ciclo(
                 entradas_ciclo,
                 COT_F=COT_F,
@@ -732,7 +741,9 @@ elif correr_ciclo:
                 recuperacion_reciclo=recuperacion,
                 politica="conversion" if conv_constante else "COT",
                 conversion_obj_pct=conv_obj,
+                progreso=_avance,
             )
+            barra.empty()
             param_gas = {
                 "gas_combustible": gas_comp, "O2_humos_pct": O2_real, "O2_optimo_pct": O2_opt,
                 "base_O2": "seca" if base_O2 == "seca" else "humeda", "T_puente_F": T_puente,
