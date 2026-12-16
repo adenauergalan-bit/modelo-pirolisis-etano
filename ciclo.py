@@ -222,34 +222,49 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     fin = None
     dia = 0.0
 
+    sin_solucion = None
     while dia <= dias_max + 1e-9:
-        if politica == "conversion" and X_obj is None:
-            # Conversión objetivo = la del día 0 a la COT dada
-            # (con carga fresca fija se cierra el lazo de reciclo a esa COT)
-            for _ in range(8 if etano_fresco_lb_h is not None else 1):
-                qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
-                X_obj = _conversion_etano(sol, e)
-                if etano_fresco_lb_h is None:
-                    break
-                nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, X_obj, recuperacion_reciclo)
-                cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
-                entradas = nuevas
-                if cambio < 2e-3:
-                    break
-        qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin,
-                                                           conversion_obj=X_obj)
-        fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
-        if etano_fresco_lb_h is not None and politica == "COT" and not filas:
-            # Día 0: cerrar el lazo de reciclo (sustitución sucesiva sobre la carga combinada)
-            for _ in range(8):
-                nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, fila["Conversion_pct"] / 100.0,
-                                        recuperacion_reciclo)
-                cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
-                entradas = nuevas
-                qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
-                fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
-                if cambio < 2e-3:
-                    break
+        try:
+            if politica == "conversion" and X_obj is None:
+                # Conversión objetivo = la del día 0 a la COT dada
+                # (con carga fresca fija se cierra el lazo de reciclo a esa COT)
+                for _ in range(8 if etano_fresco_lb_h is not None else 1):
+                    qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
+                    X_obj = _conversion_etano(sol, e)
+                    if etano_fresco_lb_h is None:
+                        break
+                    nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, X_obj, recuperacion_reciclo)
+                    cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
+                    entradas = nuevas
+                    if cambio < 2e-3:
+                        break
+            qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin,
+                                                               conversion_obj=X_obj)
+            fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
+            if etano_fresco_lb_h is not None and politica == "COT" and not filas:
+                # Día 0: cerrar el lazo de reciclo (sustitución sucesiva sobre la carga combinada)
+                for _ in range(8):
+                    nuevas = _ajustar_carga(entradas, etano_fresco_lb_h, fila["Conversion_pct"] / 100.0,
+                                            recuperacion_reciclo)
+                    cambio = abs(nuevas["FeH_lb_h"] / entradas["FeH_lb_h"] - 1.0)
+                    entradas = nuevas
+                    qz, Pin, sol, c, e = resolver_condiciones_objetivo(entradas, perfil, COT_K, Pout_Pa, qz, Pin)
+                    fila, _ = _indicadores(dia, qz, Pin, sol, c, e, recuperacion_reciclo)
+                    if cambio < 2e-3:
+                        break
+        except (RuntimeError, m.ColapsoPresion) as ex:
+            detalle = (f"día {dia:.0f}: no se encontró calor y presión de entrada que den la condición pedida "
+                       f"con una carga combinada de {entradas['FeH_lb_h']:,.0f} lb/h por serpentín "
+                       f"(× serpentines por horno para el total).")
+            if etano_fresco_lb_h is not None:
+                detalle += (" Con carga fresca fija, la carga combinada es fresca / (1 − r(1 − X)): si la "
+                            "conversión es baja (COT baja), la carga combinada crece hasta que el serpentín no "
+                            "la admite. Revisar el etano fresco por horno o subir la COT.")
+            if not filas:
+                raise RuntimeError("No se encontró solución en el " + detalle) from ex
+            sin_solucion = detalle
+            fin = (filas[-1]["Dia"], "sin solución")
+            break
         filas.append(fila)
         if Pin_inicio is None:
             Pin_inicio = Pin
@@ -279,7 +294,9 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
     tabla = pd.DataFrame(filas)
     tabla["Delta_Pin_psi"] = (tabla["Pin_Pa"] - Pin_inicio) / 6894.757293168361
 
-    if fin is not None and len(tabla) >= 2:
+    if fin is not None and fin[1] == "sin solución":
+        dia_fin = None
+    elif fin is not None and len(tabla) >= 2:
         # Interpolar el día en que se cruza el criterio
         a, b = tabla.iloc[-2], tabla.iloc[-1]
         if fin[1] == "temperatura de piel":
@@ -305,5 +322,6 @@ def simular_ciclo(entradas, COT_F=1520.0, Pout_Pa=156468.0, paso_dias=3.0, dias_
         "Pin_inicio_Pa": Pin_inicio,
         "modo_carga": "fresca fija" if etano_fresco_lb_h is not None else "combinada fija",
         "recuperacion_reciclo": recuperacion_reciclo,
+        "sin_solucion": sin_solucion,
     }
     return tabla, resumen
