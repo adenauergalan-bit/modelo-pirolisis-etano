@@ -757,7 +757,11 @@ elif correr_ciclo:
         st.subheader("Resultado del ciclo")
         c1, c2, c3 = st.columns(3)
         dia_fin = resumen["dia_fin_corrida"]
-        c1.metric("Fin de corrida [días]", f"{dia_fin:.0f}" if dia_fin is not None else f"> {dias_max:.0f}")
+        if resumen.get("sin_solucion"):
+            c1.metric("Último día con solución", f"{tabla['Dia'].iloc[-1]:.0f}")
+            st.warning("El ciclo se detuvo antes del decoking: " + resumen["sin_solucion"])
+        else:
+            c1.metric("Fin de corrida [días]", f"{dia_fin:.0f}" if dia_fin is not None else f"> {dias_max:.0f}")
         c2.metric("Criterio", resumen["criterio"])
         c3.metric("Presión de entrada inicial [psig]", f"{Pa_to_psi(resumen['Pin_inicio_Pa']) - P_ATM_PSI:.1f}")
         if resumen["politica"] == "conversion":
